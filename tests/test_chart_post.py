@@ -7,12 +7,15 @@ from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
+import chart_formats_rank as rank  # noqa: E402
+import chart_formats_time as timefmt  # noqa: E402
+import chart_patterns  # noqa: E402
 import chart_post as cp  # noqa: E402
 import post_buffer  # noqa: E402
 import post_facebook  # noqa: E402
 import post_gate  # noqa: E402
-import render_chart_post as rc  # noqa: E402
 import replicate_image as ri  # noqa: E402
+from chart_style import HEADERS, THEMES, Post  # noqa: E402
 
 
 class Resp:
@@ -101,43 +104,120 @@ METRIC = {"id": "fertility_rate", "label": "Fertility Rate", "display_label": "H
 CFG = {"hashtags_data": {"facebook": "#worldrankings #FertilityRate #statistics", "tiktok": "#fyp #facts"}}
 
 
-def test_world_captions_name_the_top_three_the_source_and_the_ai_background():
-    title, subtitle, rows, source, caps = cp.world_post(METRIC, RANKED, CFG, ai_bg=True)
+COUNTRIES = [{"iso2": r["iso2"], "name": r["country_name"], "lat": 10.0, "lon": 10.0 * i}
+             for i, r in enumerate(RANKED)]
+
+
+def test_world_captions_name_the_top_three_the_source_and_the_ai_note():
+    rows, unit = cp.rank_rows(METRIC, RANKED, COUNTRIES)
+    credit, years, caps = cp.world_rank_captions(METRIC, rows, RANKED, CFG, ai=True)
     fb = caps["facebook"]
-    assert title == "Highest Fertility Rates"
-    assert subtitle.startswith("Top 5 countries, in births per woman")
-    assert rows[0]["label"] == "6.03"                       # the unit is said once, in the subtitle
+    assert unit == "births per woman" and rows[0]["label"] == "6.03"   # the unit is said once
+    assert rows[0]["lat"] == 10.0                                      # the map format can place it
     assert "🥇 Chad: 6.03 births per woman" in fb and "🥉 Niger" in fb and "Mali" not in fb
-    assert "Source: World Bank" in fb and cp.AI_NOTE in fb
+    assert credit.startswith("Source: World Bank") and cp.AI_NOTE in fb
     tags = fb.split("\n")[-1].split()
     assert tags[0] == "#FertilityRate" and len({t.lower() for t in tags}) == len(tags)
     assert "#creatorsearchinsights" in caps["tiktok"]
 
 
-def test_no_ai_note_when_the_background_is_plain():
-    *_, source, caps = cp.world_post(METRIC, RANKED, CFG, ai_bg=False)
-    assert cp.AI_NOTE not in caps["facebook"] and cp.AI_NOTE not in source
+def test_no_ai_note_when_there_is_no_illustration():
+    rows, _ = cp.rank_rows(METRIC, RANKED, COUNTRIES)
+    assert cp.AI_NOTE not in cp.world_rank_captions(METRIC, rows, RANKED, CFG, ai=False)[2]["facebook"]
 
 
-def test_the_images_are_drawn_at_feed_size(tmp_path, monkeypatch):
-    monkeypatch.setattr(rc, "_flag", lambda iso2, cache: None)
-    rows = [{"rank": r["rank"], "name": r["country_name"], "iso2": r["iso2"], "value": r["value"],
-             "label": f"{r['value']}"} for r in RANKED]
-    bar = rc.bar_chart(rows, "Highest Fertility Rates", "TOP 5", ["Source: World Bank"], None,
-                       str(tmp_path / "bar.jpg"), str(tmp_path))
-    line = rc.line_chart([(2000, 62.7), (2012, 68.1), (2024, 72.2)], [(2000, 67.0), (2024, 73.5)],
-                         "Life expectancy in India", "INDIA 2000 → 2024", "62.7 yrs", "72.2 yrs",
-                         ["Source: World Bank"], None, str(tmp_path / "line.jpg"))
-    bump = rc.bump_chart([(2000, ["A", "B", "C"]), (2012, ["B", "A", "D"]), (2024, ["D", "B", "A"])],
-                         "Biggest economies", "The top 3", ["Source: World Bank"], None, str(tmp_path / "bump.jpg"))
-    assert Image.open(bar).size == Image.open(line).size == Image.open(bump).size == (1080, 1350)
+HIST = {"order": ["Chad", "Somalia", "Niger", "Mali", "Angola"],
+        "series": {n: {y: v - (2024 - y) * 0.03 * (k + 1) for y in range(2000, 2025)}
+                   for k, (n, v) in enumerate([("Chad", 6.03), ("Somalia", 6.01), ("Niger", 5.93),
+                                               ("Mali", 5.51), ("Angola", 5.05)])},
+        "iso2": {r["country_name"]: r["iso2"] for r in RANKED},
+        "columns": [(2000, ["Niger", "Somalia", "Mali", "Chad", "Angola"]),
+                    (2012, ["Niger", "Somalia", "Chad", "Mali", "Angola"]),
+                    (2024, ["Chad", "Somalia", "Niger", "Mali", "Angola"])],
+        "fmt": lambda v: f"{v:.2f}", "unit": "births per woman"}
+INDIA = {"india": [(y, 62.7 + (y - 2000) * 0.4) for y in range(2000, 2025)],
+         "world": [(y, 67 + (y - 2000) * 0.27) for y in range(2000, 2025)],
+         "peers": {"China": [(y, 71 + (y - 2000) * 0.3) for y in range(2000, 2025)],
+                   "United States": [(y, 76.6 + (y - 2000) * 0.1) for y in range(2000, 2025)]},
+         "fmt": lambda v: f"{v:.1f} yrs"}
+
+
+def _post(tmp_path, name, theme="paper", header="bar"):
+    return Post("Highest Fertility Rates", "Top 5 countries, in births per woman", ["Source: World Bank"],
+                str(tmp_path / f"{name}.jpg"), theme, header, kicker="TOP 5")
+
+
+def test_every_format_draws_a_feed_sized_image(tmp_path):
+    rows, _ = cp.rank_rows(METRIC, RANKED, COUNTRIES)
+    for name, fn in rank.FORMATS.items():
+        assert Image.open(fn(_post(tmp_path, f"r_{name}"), rows)).size == (1080, 1350), name
+    for name, fn in timefmt.WORLD_FORMATS.items():
+        assert Image.open(fn(_post(tmp_path, f"w_{name}"), HIST)).size == (1080, 1350), name
+    for name, fn in timefmt.INDIA_FORMATS.items():
+        assert Image.open(fn(_post(tmp_path, f"i_{name}"), INDIA)).size == (1080, 1350), name
+
+
+def test_every_theme_and_title_style_draws(tmp_path):
+    rows, _ = cp.rank_rows(METRIC, RANKED, COUNTRIES)
+    for k, theme in enumerate(THEMES):
+        header = HEADERS[k % len(HEADERS)]
+        assert Image.open(rank.bar(_post(tmp_path, theme, theme, header), rows)).size == (1080, 1350)
+
+
+def test_there_are_well_over_100_looks_per_channel():
+    assert len(chart_patterns.all_patterns("world")) >= 300
+    assert len(chart_patterns.all_patterns("india")) >= 100
+
+
+def test_the_look_changes_every_day_and_cycles_through_everything():
+    used = []
+    for day in range(len(chart_patterns.WORLD_FORMATS) * 2):
+        p = chart_patterns.pick_pattern("world", chart_patterns.WORLD_FORMATS, used, day)
+        if used:
+            f0, t0, _ = chart_patterns.parts(used[-1])
+            f1, t1, _ = chart_patterns.parts(p)
+            assert f1 != f0 and t1 != t0                     # never yesterday's format or theme
+        used.append(p)
+    first = [chart_patterns.parts(p)[0] for p in used[:len(chart_patterns.WORLD_FORMATS)]]
+    assert sorted(first) == sorted(chart_patterns.WORLD_FORMATS)   # every format before any repeats
+    assert len(set(used)) == len(used)
+
+
+def test_a_pattern_waits_for_the_recent_window_before_coming_back():
+    used = []
+    for day in range(150):
+        used.append(chart_patterns.pick_pattern("india", chart_patterns.INDIA_FORMATS, used, day))
+    for k, p in enumerate(used):
+        window = used[max(0, k - min(chart_patterns.RECENT, 119)):k]
+        assert p not in window
+
+
+def test_formats_that_need_history_are_only_offered_with_it():
+    used = []
+    p = chart_patterns.pick_pattern("world", ["bar", "cards"], used)
+    assert chart_patterns.parts(p)[0] in {"bar", "cards"}
+
+
+def test_past_patterns_are_read_from_the_log(tmp_path):
+    log = tmp_path / "log.csv"
+    log.write_text('2026-11-22T09:08:09Z,india,life,"t",success\n'
+                   '2026-11-23T07:31:00Z,india,gdp,"t",success,peers/night/badge\n'
+                   '2026-11-23T12:01:00Z,world,gdp_nominal,"t",success,treemap/cream/bar\n', encoding="utf-8")
+    assert chart_patterns.used_patterns(str(log), "india") == ["peers/night/badge"]
 
 
 def test_units_in_words_move_to_the_subtitle_but_symbols_stay():
     assert cp.split_unit(["6.03 births per woman", "5.9 births per woman"]) == (["6.03", "5.9"], "births per woman")
-    assert cp.split_unit(["$27.7 trillion", "$18.7 trillion"]) == (["$27.7", "$18.7"], "trillion")
+    assert cp.split_unit(["$27.7 trillion", "$18.7 trillion"]) == (["$27.7 trillion", "$18.7 trillion"], "")
     assert cp.split_unit(["$27.7 trillion", "$900 billion"])[1] == ""
     assert cp.split_unit(["45.2%", "40.1%"]) == (["45.2%", "40.1%"], "")
+    assert rank.compact("$27.72 trillion") == "$27.72T"
+
+
+def test_treemap_rectangles_fill_the_box_in_proportion():
+    rects = rank._squarify([50, 30, 20], 0, 0, 100, 100)
+    areas = [w * h for _, _, w, h in rects]
+    assert [round(a) for a in areas] == [5000, 3000, 2000]
 
 
 def test_then_and_now_columns_come_from_the_saved_history(monkeypatch):
@@ -157,9 +237,8 @@ def test_then_and_now_captions_name_the_newcomers():
     metric = {"id": "gdp_nominal", "label": "GDP (Nominal)", "wb_indicator": "NY.GDP.MKTP.CD", "unit": "usd_big"}
     cols = [(2000, ["United States", "Japan", "Mexico"]), (2012, ["United States", "China", "Japan"]),
             (2025, ["United States", "China", "India"])]
-    title, subtitle, source, caps = cp.bump_post(metric, cols, CFG)
+    credit, caps = cp.world_time_captions(metric, {"columns": cols}, CFG, ai=True)
     assert caps["title"] == "Countries by GDP (Nominal): 2000 vs 2025"
-    assert subtitle == "The top 10 countries in 2000, 2012 and 2025"
     assert "New in the top 10 since 2000: China, India" in caps["facebook"]
     assert "indicator NY.GDP.MKTP.CD" in caps["facebook"]
 
@@ -194,4 +273,4 @@ def test_facebook_photo_post(monkeypatch):
 def test_world_title_for_a_statistic_without_its_own_name():
     metric = dict(METRIC)
     metric.pop("display_label")
-    assert cp.world_post(metric, RANKED, CFG)[0] == "Countries by Fertility Rate"
+    assert cp.chart_title(metric) == "Countries by Fertility Rate"

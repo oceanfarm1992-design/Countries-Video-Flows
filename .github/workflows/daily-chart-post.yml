@@ -1,9 +1,11 @@
 name: daily-chart-post
 
-# One chart image post a day on each channel (scripts/chart_post.py), light infographic style:
-#   world  the top 10 for one statistic (bar), or 2000 vs 2012 vs now (bump), on alternate days
+# One chart image post a day on each channel (scripts/chart_post.py), each in a look that has
+# not been used recently (chart_patterns.py: 312 world and 120 India format/theme/title patterns;
+# the pattern is the 6th column of logs/history_charts.csv):
+#   world  one statistic's top 10 now, or how today's top 10 got there since 2000
 #          -> Facebook + TikTok via Buffer, from 12:00 UTC
-#   india  India's line against the world average -> Untold India Facebook Page, from 07:30 UTC
+#   india  one India measure against the world and its peers -> Untold India Facebook Page, from 07:30 UTC
 # The corner illustration is AI-made (FLUX Schnell on Replicate, ~$0.003 an image); every bar,
 # line, number and name is drawn from the real data. The picture is hosted on a release tagged
 # chart-<channel>-..., which the video gates ignore (post_gate.CHART_TAG_PREFIX).
@@ -26,10 +28,9 @@ on:
         description: "Force a statistic id (blank = today's)"
         type: string
         default: ""
-      format:
-        description: "World only: force the format (blank = today's; bar = top 10 now, bump = 2000 vs now)"
-        type: choice
-        options: ["", "bar", "bump"]
+      pattern:
+        description: "Force a look as format/theme/title, e.g. treemap/night/badge (blank = today's)"
+        type: string
         default: ""
 
 permissions:
@@ -97,7 +98,7 @@ jobs:
           CHANNELS: ${{ steps.gate.outputs.channels }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
           METRIC: ${{ inputs.metric }}
-          FORMAT: ${{ inputs.format }}
+          PATTERN: ${{ inputs.pattern }}
           REPLICATE_API_KEY: ${{ secrets.REPLICATE_API_KEY }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
           BUFFER_ORG_ID: ${{ secrets.BUFFER_ORG_ID }}
@@ -112,7 +113,7 @@ jobs:
             out="build/chart-$ch"
             extra=()
             [ -n "${METRIC:-}" ] && extra+=(--metric "$METRIC")
-            [ -n "${FORMAT:-}" ] && [ "$ch" = "world" ] && extra+=(--format "$FORMAT")
+            [ -n "${PATTERN:-}" ] && extra+=(--pattern "$PATTERN")
             python scripts/chart_post.py --channel "$ch" --out "$out" "${extra[@]}" || { failed=1; continue; }
             if [ "$DRY_RUN" = "true" ]; then
               echo "[chart] dry run: $ch built, not posted"
@@ -131,8 +132,9 @@ jobs:
             fi
             [ "$status" = "success" ] || failed=1
             METRIC_ID=$(python -c "import json;print(json.load(open('$out/post.json'))['metric'])")
+            PATTERN_USED=$(python -c "import json;print(json.load(open('$out/post.json'))['pattern'])")
             TITLE=$(cat "$out/title.txt")
-            LOG_LINES="${LOG_LINES:-}$(date -u +%Y-%m-%dT%H:%M:%SZ),$ch,$METRIC_ID,\"$TITLE\",$status"$'\n'
+            LOG_LINES="${LOG_LINES:-}$(date -u +%Y-%m-%dT%H:%M:%SZ),$ch,$METRIC_ID,\"$TITLE\",$status,$PATTERN_USED"$'\n'
           done
           if [ -n "${LOG_LINES:-}" ]; then
             # The checkout is the commit this run was started from, which can be behind main

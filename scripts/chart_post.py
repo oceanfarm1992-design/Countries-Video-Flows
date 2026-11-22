@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """
-Build one daily chart image post in a clean, light infographic style: a country statistic
-drawn exactly from the data, with an AI illustration (FLUX Schnell on Replicate, the cheapest
-image model) in the empty corner.
+Build one daily chart image post: a country statistic drawn exactly from the data, in one of
+hundreds of looks (chart_patterns.py), with an AI illustration (FLUX Schnell on Replicate,
+the cheapest image model) beside the title.
 
-  --channel world   one of the ranking statistics (config/rankings_metrics.json), for the
-                    world Facebook + TikTok. Two formats take turns by day:
-                      bar   the top 10 countries now, flags and values
-                      bump  the top 10 in 2000, 2012 and the latest year, ranks joined by bands
-                            (only for statistics with saved World Bank history)
-  --channel india   India's line from 2000 against the world average for one of the India
-                    Rising measures, for the Untold India Facebook Page
+  --channel world   one of the ranking statistics (config/rankings_metrics.json), for the world
+                    Facebook + TikTok: the top 10 now (8 formats) or how today's top 10 got there
+                    since 2000 (5 formats, from the saved World Bank history)
+  --channel india   one India Rising measure against the world and India's peers (5 formats),
+                    for the Untold India Facebook Page
 
-Writes to --out: chart.jpg, caption_facebook.txt, caption_tiktok.txt, title.txt, post.json.
+Writes to --out: chart.jpg, caption_facebook.txt, caption_tiktok.txt, title.txt, post.json
+(post.json carries the pattern, which the workflow logs so it is not reused soon).
 Rotation: one statistic a day, skipping the one today's video uses.
 
 Usage:
-    python scripts/chart_post.py --channel world --out build/chart [--format bump]
+    python scripts/chart_post.py --channel world --out build/chart [--pattern bar/night/badge]
 """
 import argparse
 import csv
@@ -25,25 +24,31 @@ import os
 import sys
 from datetime import date
 
+import chart_formats_rank as rank
+import chart_formats_time as timefmt
+import chart_patterns
 import fetch_rankings_stats as frs
 import generate_india_rising_script as rising
 import india_series
 import save_history_snapshot as hist
 from captions_common import _dedupe_tags
+from chart_style import Post
 from generate_rankings_script import ranking_sources, title_name
-from render_chart_post import DEFAULT_PALETTE, PALETTES, bar_chart, bump_chart, line_chart
 from replicate_image import generate_background
 
 EPOCH = date(2026, 11, 23)  # the chart posts' day 0
+HISTORY_LOG = "logs/history_charts.csv"
 TOP_N = 10
 MIN_ROWS = 5
 WORLD_STRIDE = 5            # coprime with the 31 statistics: a spread-out, full cycle
 BUMP_MIDDLE_YEAR = 2012
 BUMP_MIN_COUNTRIES = 120    # the latest year used must have data for this many countries
+ADDITIVE_UNITS = {"usd_big", "count", "km2"}   # totals that add up (treemap shares)
+SCALE_WORDS = {"trillion", "billion", "million", "thousand"}
+PEERS = {"CN": "China", "US": "United States", "BR": "Brazil"}
 AI_NOTE = "Illustration: AI-generated. Every number: real data."
 
-# What the AI illustration shows for each statistic: one object, never a chart (the chart is
-# drawn from the data).
+# What the AI illustration shows for each statistic: one object, never a chart.
 WORLD_SCENES = {
     "gdp_nominal": "a globe with stacks of gold coins",
     "gdp_ppp": "a shopping basket full of groceries",
@@ -110,10 +115,6 @@ def world_candidates(metrics, day, skip=()):
     return [m for m in order if m["id"] not in skip]
 
 
-def world_format(day):
-    return "bump" if day % 2 else "bar"
-
-
 def india_metric(day, today=None):
     """The India Rising measure for today, never the one today's India Rising Short uses."""
     n = len(rising.METRICS)
@@ -125,6 +126,29 @@ def india_metric(day, today=None):
     return pick
 
 
+def split_unit(labels):
+    """('6.03 births per woman', '5.98 births per woman') -> (['6.03', '5.98'], 'births per woman'):
+    a unit written out in words is said once in the subtitle, so the chart keeps its room.
+    Scale words (trillion, billion...) stay: they are shortened to T, B... instead."""
+    if not labels or any(" " not in s for s in labels):
+        return labels, ""
+    tails = {s.split(" ", 1)[1] for s in labels}
+    if len(tails) != 1:
+        return labels, ""
+    unit = tails.pop()
+    if not any(ch.isalpha() for ch in unit) or unit in SCALE_WORDS:
+        return labels, ""
+    return [s.split(" ", 1)[0] for s in labels], unit
+
+
+def short_formatter(fmt, samples):
+    """(formatter without the unit words, the unit) when every sample shares a worded unit."""
+    _, unit = split_unit([fmt(v) for v in samples])
+    if unit:
+        return (lambda v: fmt(v).split(" ", 1)[0]), unit
+    return fmt, ""
+
+
 def chart_title(metric):
     return title_name(metric) if "display_label" in metric else f"Countries by {metric['label']}"
 
@@ -133,40 +157,20 @@ def _topic_tag(metric):
     return "#" + "".join(ch for ch in metric["label"].title() if ch.isalnum())
 
 
-def split_unit(labels):
-    """('6.03 births per woman', '5.98 births per woman') -> (['6.03', '5.98'], 'births per woman'):
-    a unit written out in words is said once in the subtitle, so the bars keep their room."""
-    if not labels or any(" " not in s for s in labels):
-        return labels, ""
-    tails = {s.split(" ", 1)[1] for s in labels}
-    if len(tails) != 1:
-        return labels, ""
-    unit = tails.pop()
-    if not any(ch.isalpha() for ch in unit):
-        return labels, ""
-    return [s.split(" ", 1)[0] for s in labels], unit
+def _tags(cfg, key, *extra):
+    return _dedupe_tags(" ".join([*extra, cfg.get("hashtags_data", {}).get(key, "")]))
 
 
-def world_post(metric, ranked, cfg, ai_bg=True):
-    """(chart title, subtitle, rows, source lines, captions dict) for the bar format."""
-    title = chart_title(metric)
+# ------------------------------------------------------------------ data
+
+def rank_rows(metric, ranked, countries):
+    where = {c["iso2"]: c for c in countries if c.get("iso2")}
     full = [frs.format_value(metric["unit"], r["value"]) for r in ranked]
     short, unit = split_unit(full)
     rows = [{"rank": r["rank"], "name": r["country_name"], "iso2": r.get("iso2"), "value": r["value"],
-             "label": s, "full": f} for r, s, f in zip(ranked, short, full)]
-    years = frs.year_range_label(ranked)
-    credit = ranking_sources(metric, ranked, years)["credit"].rstrip(".")
-    medals = "\n".join(f"{m} {r['name']}: {r['full']}" for m, r in zip("🥇🥈🥉", rows))
-    tags = cfg.get("hashtags_data", {})
-    note = [AI_NOTE] if ai_bg else []
-    fb = "\n".join([f"📊 Top {len(rows)}: {title}", medals, "Where does your country rank? 👇",
-                    credit, *note, _dedupe_tags(f"{_topic_tag(metric)} {tags.get('facebook', '')}")])
-    tt = "\n".join([f"Top {len(rows)}: {title} 📊", medals,
-                    _dedupe_tags(f"{_topic_tag(metric)} #creatorsearchinsights {tags.get('tiktok', '')}")])
-    subtitle = f"Top {len(rows)} countries" + (f", in {unit}" if unit else "") + \
-        (f" ({years})" if years else "")
-    source = [credit if len(credit) < 70 else credit.split(" (")[0], *note]
-    return title, subtitle, rows, source, {"facebook": fb, "tiktok": tt, "title": f"Top {len(rows)}: {title}"}
+             "label": s, "full": f, "lat": where.get(r.get("iso2"), {}).get("lat"),
+             "lon": where.get(r.get("iso2"), {}).get("lon")} for r, s, f in zip(ranked, short, full)]
+    return rows, unit
 
 
 def bump_columns(code, countries, sort_desc=True, top_n=TOP_N, middle=BUMP_MIDDLE_YEAR):
@@ -189,69 +193,125 @@ def bump_columns(code, countries, sort_desc=True, top_n=TOP_N, middle=BUMP_MIDDL
     return cols
 
 
-def bump_post(metric, columns, cfg, ai_bg=True):
-    """(title, subtitle, source lines, captions) for the then-and-now format."""
+def history_data(metric, countries):
+    """The over-time data for today's top 10, or None (no saved history / too thin)."""
+    if metric.get("source_type") != "live" or metric.get("sort_direction", "desc") != "desc":
+        return None
+    columns = bump_columns(metric["wb_indicator"], countries)
+    if not columns:
+        return None
+    saved = hist.load(metric["wb_indicator"])
+    iso_of = {c["name"]: c["iso2"] for c in countries if c.get("iso2")}
+    first, last = columns[0][0], columns[-1][0]
+    order = columns[-1][1]
+    series = {n: {y: v for y, v in saved.get(iso_of[n], []) if first <= y <= last and v is not None}
+              for n in order}
+    fmt, unit = short_formatter(lambda v: frs.format_value(metric["unit"], v),
+                                [v for s in series.values() for v in list(s.values())[:3]])
+    return {"order": order, "series": series, "iso2": {n: iso_of[n] for n in order},
+            "columns": columns, "fmt": fmt, "unit": unit}
+
+
+SPREAD_FORMATS = {"slope"}   # need values of a similar size, or the labels pile up
+LOPSIDED_RATIO = 6
+
+
+def lopsided(data):
+    """True when the biggest value is many times the smallest (GDP: $30T vs $0.5T)."""
+    vals = [v for s in data["series"].values() for v in s.values() if v and v > 0]
+    return not vals or max(vals) / min(vals) > LOPSIDED_RATIO
+
+
+def india_data(metric):
+    india, world, source = rising.load_series(metric["code"])
+    facts = rising.facts_for(metric, india, world)
+    saved = hist.load(metric["code"])
+    y0 = facts["y0"]
+    peers = {name: [(y, v) for y, v in saved.get(iso, []) if y >= y0 and v is not None]
+             for iso, name in PEERS.items()}
+    return {"india": facts["points"], "world": facts["world"],
+            "peers": {n: p for n, p in peers.items() if len(p) >= 4},
+            "fmt": lambda v: rising.shown(metric["unit"], v), "facts": facts, "source": source}
+
+
+# ------------------------------------------------------------------ captions
+
+def world_rank_captions(metric, rows, ranked, cfg, ai):
     title = chart_title(metric)
-    (y0, first), (_, _), (y1, last) = columns
+    years = frs.year_range_label(ranked)
+    credit = ranking_sources(metric, ranked, years)["credit"].rstrip(".")
+    medals = "\n".join(f"{m} {r['name']}: {r['full']}" for m, r in zip("🥇🥈🥉", rows))
+    note = [AI_NOTE] if ai else []
+    fb = "\n".join([f"📊 Top {len(rows)}: {title}", medals, "Where does your country rank? 👇", credit,
+                    *note, _tags(cfg, "facebook", _topic_tag(metric))])
+    tt = "\n".join([f"Top {len(rows)}: {title} 📊", medals,
+                    _tags(cfg, "tiktok", _topic_tag(metric), "#creatorsearchinsights")])
+    return credit, years, {"facebook": fb, "tiktok": tt, "title": f"Top {len(rows)}: {title}"}
+
+
+def world_time_captions(metric, data, cfg, ai):
+    title = chart_title(metric)
+    (y0, first), _, (y1, last) = data["columns"]
     climbers = [n for n in last if n not in first]
     new_line = f"New in the top {TOP_N} since {y0}: {', '.join(climbers[:4])}" if climbers else \
         f"The same {TOP_N} countries as in {y0}, in a new order"
     credit = f"Source: World Bank, {metric['label']} (indicator {metric['wb_indicator']})"
-    tags = cfg.get("hashtags_data", {})
-    note = [AI_NOTE] if ai_bg else []
+    note = [AI_NOTE] if ai else []
     head = f"{title}: {y0} vs {y1}"
-    fb = "\n".join([f"📊 {head}", f"🥇 {y1}: {last[0]} · {y0}: {first[0]}", new_line,
-                    "Who surprised you? 👇", credit, *note,
-                    _dedupe_tags(f"{_topic_tag(metric)} {tags.get('facebook', '')}")])
-    tt = "\n".join([f"{head} 📊", new_line,
-                    _dedupe_tags(f"{_topic_tag(metric)} #creatorsearchinsights {tags.get('tiktok', '')}")])
-    years = [str(c[0]) for c in columns]
-    subtitle = f"The top {TOP_N} countries in {', '.join(years[:-1])} and {years[-1]}"
-    source = [credit if len(credit) < 80 else credit.split(" (")[0], *note]
-    return title, subtitle, source, {"facebook": fb, "tiktok": tt, "title": head}
+    fb = "\n".join([f"📊 {head}", f"🥇 {y1}: {last[0]} · {y0}: {first[0]}", new_line, "Who surprised you? 👇",
+                    credit, *note, _tags(cfg, "facebook", _topic_tag(metric))])
+    tt = "\n".join([f"{head} 📊", new_line, _tags(cfg, "tiktok", _topic_tag(metric), "#creatorsearchinsights")])
+    return credit, {"facebook": fb, "tiktok": tt, "title": head}
 
 
-def india_post(metric, facts, cfg, ai_bg=True):
+def india_captions(metric, facts, cfg, ai):
     y0, y1 = facts["y0"], facts["y1"]
     start, end = rising.shown(metric["unit"], facts["v0"]), rising.shown(metric["unit"], facts["v1"])
     words, topic = rising.KEYWORDS.get(metric["id"], ([], ""))
     credit = f"Source: World Bank, indicator {metric['code']}"
-    tags = cfg.get("hashtags_data", {})
-    title = metric["title"]
-    note = [AI_NOTE] if ai_bg else []
-    fb = "\n".join([f"📈 India {y0} vs {y1}: {title}", f"{y0}: {start} → {y1}: {end}",
+    note = [AI_NOTE] if ai else []
+    fb = "\n".join([f"📈 India {y0} vs {y1}: {metric['title']}", f"{y0}: {start} → {y1}: {end}",
                     "How has this changed where you live? 👇", " · ".join(words[:3]), credit, *note,
-                    _dedupe_tags(f"#India {topic} #IndiaRising {tags.get('facebook', '')}")])
-    subtitle = "India against the world average"
-    return title, subtitle, start, end, [credit, *note], \
-        {"facebook": fb, "tiktok": fb, "title": f"India {y0} vs {y1}: {title}"}
+                    _tags(cfg, "facebook", "#India", topic, "#IndiaRising")])
+    return credit, {"facebook": fb, "tiktok": fb, "title": f"India {y0} vs {y1}: {metric['title']}"}
 
+
+TIME_SUBTITLES = {
+    "bump": "The top {n} countries in {years}",
+    "slope": "Today's top {n}: {y0} vs {y1}",
+    "dumbbell": "Today's top {n}: where each stood in {y0} and in {y1}",
+    "heat": "Today's top {n}, every five years since {y0}",
+    "lines": "Today's top 5, year by year since {y0}",
+}
+INDIA_SUBTITLES = {
+    "line": "India against the world average",
+    "peers": "India, China, the US, Brazil and the world",
+    "then_now": "{y0} and {y1}: India, its peers and the world",
+    "card": "India, {y0} vs {y1}",
+    "dumbbell": "Where each started in {y0}, and where it is in {y1}",
+}
+
+
+# ------------------------------------------------------------------ build
 
 def _art(subject, out):
     return generate_background(subject, os.path.join(out, "illustration.jpg"), aspect_ratio="1:1",
                                style="illustration")
 
 
-def build_world(out, today=None, metric_id=None, fmt=None):
+def _choose(channel, allowed, pattern=None, today=None):
+    if pattern:
+        return pattern
+    return chart_patterns.pick_pattern(channel, allowed, chart_patterns.used_patterns(HISTORY_LOG, channel),
+                                       day_number(today))
+
+
+def build_world(out, today=None, metric_id=None, pattern=None):
     cfg = json.load(open("config/countries.json", encoding="utf-8"))
     metrics_cfg = frs.load_metrics()
-    metrics = metrics_cfg["metrics"]
     day = day_number(today)
-    fmt = fmt or world_format(day)
-    pool = [m for m in metrics if m["id"] == metric_id] if metric_id else \
-        world_candidates(metrics, day, todays_ranking_video(today=today))
-    if fmt == "bump":
-        for metric in pool[:12]:
-            if metric.get("source_type") != "live" or metric.get("sort_direction", "desc") != "desc":
-                continue
-            columns = bump_columns(metric["wb_indicator"], cfg["countries"])
-            if not columns:
-                continue
-            art = _art(WORLD_SCENES.get(metric["id"], "a globe"), out)
-            title, subtitle, source, caps = bump_post(metric, columns, cfg, bool(art))
-            bump_chart(columns, title, subtitle, source, art, os.path.join(out, "chart.jpg"))
-            return metric["id"], "bump", caps, bool(art)
-        print("[chart_post] no statistic with enough history -- using the bar format")
+    pool = [m for m in metrics_cfg["metrics"] if m["id"] == metric_id] if metric_id else \
+        world_candidates(metrics_cfg["metrics"], day, todays_ranking_video(today=today))
     for metric in pool[:6]:
         try:
             ranked = frs.get_ranked(metric["id"], cfg["countries"], top_n=TOP_N, metrics_cfg=metrics_cfg)
@@ -261,26 +321,55 @@ def build_world(out, today=None, metric_id=None, fmt=None):
         if len(ranked) < MIN_ROWS:
             print(f"[chart_post] {metric['id']}: only {len(ranked)} countries -- next statistic")
             continue
+        bars = metric.get("sort_direction", "desc") == "desc"
+        allowed = [f for f in rank.FORMATS
+                   if (bars or f not in rank.NEEDS_BARS)
+                   and (metric["unit"] in ADDITIVE_UNITS or f not in rank.NEEDS_TOTALS)]
+        timed = history_data(metric, cfg["countries"])
+        if timed:
+            allowed += [f for f in timefmt.WORLD_FORMATS if not (f in SPREAD_FORMATS and lopsided(timed))]
+        chosen = _choose("world", allowed, pattern, today)
+        fmt, theme, header = chart_patterns.parts(chosen)
         art = _art(WORLD_SCENES.get(metric["id"], "a globe"), out)
-        title, subtitle, rows, source, caps = world_post(metric, ranked, cfg, bool(art))
-        bar_chart(rows, title, subtitle, source, art, os.path.join(out, "chart.jpg"), out,
-                  bars=metric.get("sort_direction", "desc") == "desc",
-                  palette=PALETTES.get(metric.get("chapter"), DEFAULT_PALETTE))
-        return metric["id"], "bar", caps, bool(art)
+        rows, unit = rank_rows(metric, ranked, cfg["countries"])
+        if fmt in timefmt.WORLD_FORMATS:
+            credit, caps = world_time_captions(metric, timed, cfg, bool(art))
+            (y0, _), _, (y1, _) = timed["columns"]
+            years = ", ".join(str(c[0]) for c in timed["columns"][:-1]) + f" and {y1}"
+            subtitle = TIME_SUBTITLES[fmt].format(n=TOP_N, years=years, y0=y0, y1=y1) + \
+                (f" ({timed['unit']})" if timed["unit"] else "")
+            kicker = f"{y0} → {y1}"
+        else:
+            credit, years, caps = world_rank_captions(metric, rows, ranked, cfg, bool(art))
+            subtitle = f"Top {len(rows)} countries" + (f", in {unit}" if unit else "") + (f" ({years})" if years else "")
+            kicker = f"TOP {len(rows)}"
+        source = [credit if len(credit) < 80 else credit.split(" (")[0]] + ([AI_NOTE] if art else [])
+        post = Post(chart_title(metric), subtitle, source, os.path.join(out, "chart.jpg"), theme, header,
+                    art=art, kicker=kicker, cache_dir=out)
+        if fmt in timefmt.WORLD_FORMATS:
+            timefmt.WORLD_FORMATS[fmt](post, timed)
+        else:
+            rank.FORMATS[fmt](post, rows, bars=bars)
+        return metric["id"], chosen, caps, bool(art)
     raise SystemExit("[chart_post] no statistic had enough data today")
 
 
-def build_india(out, today=None, metric_id=None, fmt=None):
+def build_india(out, today=None, metric_id=None, pattern=None):
     cfg = json.load(open("config/india.json", encoding="utf-8"))
     metric = rising.pick_metric(0, metric_id) if metric_id else india_metric(day_number(today), today)
-    india, world, source = rising.load_series(metric["code"])
-    facts = rising.facts_for(metric, india, world)
+    data = india_data(metric)
+    allowed = list(timefmt.INDIA_FORMATS) if data["peers"] else ["line", "card"]
+    chosen = _choose("india", allowed, pattern, today)
+    fmt, theme, header = chart_patterns.parts(chosen)
     art = _art(INDIA_SCENES.get(metric["id"], "the Indian flag"), out)
-    title, subtitle, start, end, src, caps = india_post(metric, facts, cfg, bool(art))
-    line_chart(facts["points"], facts["world"], title, subtitle, start, end, src, art,
-               os.path.join(out, "chart.jpg"))
-    print(f"[chart_post] India data: {source}")
-    return metric["id"], "line", caps, bool(art)
+    facts = data["facts"]
+    credit, caps = india_captions(metric, facts, cfg, bool(art))
+    post = Post(metric["title"], INDIA_SUBTITLES[fmt].format(y0=facts["y0"], y1=facts["y1"]),
+                [credit] + ([AI_NOTE] if art else []), os.path.join(out, "chart.jpg"), theme, header,
+                art=art, brand="Untold India", kicker="INDIA RISING", cache_dir=out)
+    timefmt.INDIA_FORMATS[fmt](post, data)
+    print(f"[chart_post] India data: {data['source']}")
+    return metric["id"], chosen, caps, bool(art)
 
 
 def main():
@@ -288,18 +377,18 @@ def main():
     ap.add_argument("--channel", choices=["world", "india"], required=True)
     ap.add_argument("--out", default="build/chart")
     ap.add_argument("--metric", default=None, help="force a statistic id")
-    ap.add_argument("--format", choices=["bar", "bump"], default=None, help="world only: force the format")
+    ap.add_argument("--pattern", default=None, help="force a look, e.g. bar/night/badge (format/theme/title)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     build = build_world if args.channel == "world" else build_india
-    metric_id, fmt, caps, ai_art = build(args.out, metric_id=args.metric, fmt=args.format)
+    metric_id, pattern, caps, ai_art = build(args.out, metric_id=args.metric, pattern=args.pattern)
     for name, key in (("caption_facebook.txt", "facebook"), ("caption_tiktok.txt", "tiktok"), ("title.txt", "title")):
         with open(os.path.join(args.out, name), "w", encoding="utf-8") as fh:
             fh.write(caps[key].strip() + "\n")
     with open(os.path.join(args.out, "post.json"), "w", encoding="utf-8") as fh:
-        json.dump({"channel": args.channel, "metric": metric_id, "format": fmt, "title": caps["title"],
+        json.dump({"channel": args.channel, "metric": metric_id, "pattern": pattern, "title": caps["title"],
                    "ai_illustration": ai_art}, fh, indent=2)
-    print(f"[chart_post] {args.channel} ({fmt}): {caps['title']} (AI illustration: {'yes' if ai_art else 'no'})")
+    print(f"[chart_post] {args.channel} [{pattern}]: {caps['title']} (AI illustration: {'yes' if ai_art else 'no'})")
     return 0
 
 
