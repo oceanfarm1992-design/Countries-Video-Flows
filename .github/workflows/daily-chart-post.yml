@@ -1,0 +1,147 @@
+name: daily-chart-post
+
+# One chart image post a day on each channel (scripts/chart_post.py):
+#   world  the top 10 countries for one statistic   -> Facebook + TikTok via Buffer, from 12:00 UTC
+#   india  India's line against the world average   -> Untold India Facebook Page, from 07:30 UTC
+# The background picture is AI-made (FLUX Schnell on Replicate, ~$0.003 an image); every bar,
+# line, number and name is drawn from the real data. The picture is hosted on a release tagged
+# chart-<channel>-..., which the video gates ignore (post_gate.CHART_TAG_PREFIX).
+on:
+  schedule:
+    - cron: "29 7-18 * * *"
+    - cron: "59 7-18 * * *"   # second tick: GitHub drops many scheduled runs
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Which channel's chart post to build"
+        type: choice
+        options: ["world", "india"]
+        default: "world"
+      dry_run:
+        description: "Dry run: build the image but do NOT post or create a release"
+        type: boolean
+        default: true
+      metric:
+        description: "Force a statistic id (blank = today's)"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: daily-chart-post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Gate (which channels are due)
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INDIA_ENABLED: ${{ vars.INDIA_ENABLED }}
+          IS_SCHEDULE: ${{ github.event_name == 'schedule' }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          python - <<'EOF'
+          import json, os, subprocess
+          from datetime import datetime, timezone
+          now = datetime.now(timezone.utc)
+          due = []
+          if os.environ["IS_SCHEDULE"] != "true":
+              due = [os.environ["CHANNEL"]]
+          else:
+              try:
+                  out = subprocess.run(["gh", "release", "list", "--limit", "60", "--json", "tagName"],
+                                       check=True, capture_output=True, text=True).stdout
+                  tags = [r["tagName"] for r in json.loads(out)]
+              except Exception as exc:
+                  print(f"[gate] SKIP: could not read releases ({type(exc).__name__})")
+                  tags = None
+              if tags is not None:
+                  posted = lambda ch: any(t.startswith(f"chart-{ch}-{now:%Y%m%d}-") for t in tags)
+                  if (now.hour, now.minute) >= (12, 0) and not posted("world"):
+                      due.append("world")
+                  if os.environ.get("INDIA_ENABLED") == "true" and (now.hour, now.minute) >= (7, 30) \
+                          and not posted("india"):
+                      due.append("india")
+          print(f"[gate] due: {' '.join(due) or 'nothing'}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"channels={' '.join(due)}\n")
+          EOF
+
+      - name: Install python deps (charts only, no voice engines)
+        if: steps.gate.outputs.channels != ''
+        run: pip install $(grep -E '^(requests|numpy|openai|Pillow|num2words)==' requirements.txt)
+
+      - name: Build and post
+        if: steps.gate.outputs.channels != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANNELS: ${{ steps.gate.outputs.channels }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          METRIC: ${{ inputs.metric }}
+          REPLICATE_API_KEY: ${{ secrets.REPLICATE_API_KEY }}
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_ORG_ID: ${{ secrets.BUFFER_ORG_ID }}
+          BUFFER_FACEBOOK_CHANNEL_ID: ${{ secrets.BUFFER_FACEBOOK_CHANNEL_ID }}
+          BUFFER_TIKTOK_CHANNEL_ID: ${{ secrets.BUFFER_TIKTOK_CHANNEL_ID }}
+          FACEBOOK_PAGE_ID: ${{ secrets.INDIA_FACEBOOK_PAGE_ID }}
+          FACEBOOK_PAGE_TOKEN: ${{ secrets.INDIA_FACEBOOK_PAGE_TOKEN }}
+        run: |
+          set -u
+          failed=0
+          for ch in $CHANNELS; do
+            out="build/chart-$ch"
+            if [ -n "${METRIC:-}" ]; then
+              python scripts/chart_post.py --channel "$ch" --out "$out" --metric "$METRIC" || { failed=1; continue; }
+            else
+              python scripts/chart_post.py --channel "$ch" --out "$out" || { failed=1; continue; }
+            fi
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "[chart] dry run: $ch built, not posted"
+              continue
+            fi
+            TAG="chart-$ch-$(date -u +%Y%m%d-%H%M%S)"
+            gh release create "$TAG" "$out/chart.jpg" --title "$TAG" --notes "Daily chart image post ($ch)" --latest=false
+            URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/chart.jpg"
+            if [ "$ch" = "world" ]; then
+              python scripts/post_buffer.py --image-url "$URL" --script /dev/null \
+                --caption-facebook "$out/caption_facebook.txt" --caption-tiktok "$out/caption_tiktok.txt" \
+                --title-file "$out/title.txt" && status=success || status=failure
+            else
+              python scripts/post_facebook.py --image-url "$URL" --caption-file "$out/caption_facebook.txt" \
+                && status=success || status=failure
+            fi
+            [ "$status" = "success" ] || failed=1
+            METRIC_ID=$(python -c "import json;print(json.load(open('$out/post.json'))['metric'])")
+            TITLE=$(cat "$out/title.txt")
+            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$ch,$METRIC_ID,\"$TITLE\",$status" >> logs/history_charts.csv
+          done
+          if [ "$DRY_RUN" != "true" ] && [ -f logs/history_charts.csv ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add logs/history_charts.csv
+            git commit -m "log: chart posts $(date -u +%Y-%m-%dT%H:%M:%SZ) ($CHANNELS)" || echo "nothing to commit"
+            for i in 1 2 3; do git pull --rebase --autostash && git push && break || sleep $((i * 5)); done
+          fi
+          exit $failed
+
+      - name: Upload dry-run artifacts
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-chart-${{ inputs.channel }}
+          path: build/chart-*/
+          if-no-files-found: warn
+          retention-days: 3

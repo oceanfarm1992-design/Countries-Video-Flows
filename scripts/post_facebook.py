@@ -114,9 +114,18 @@ def post_video(page, video_url, title, description):
     return data.get("id")
 
 
+def post_photo(page, image_url, caption):
+    """A Page photo post (the daily chart image): Facebook fetches the picture from the URL."""
+    data = _check(page.http.post(f"{page.base}/{page.page_id}/photos", timeout=120,
+                                 params={"url": image_url, "message": caption, "published": "true",
+                                         "access_token": page.token}))
+    return data.get("post_id") or data.get("id")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--video-url")
+    ap.add_argument("--image-url", help="post this public image as a Page photo instead of a video")
     ap.add_argument("--caption-file", default="build/caption_meta.txt")
     ap.add_argument("--check", action="store_true", help="only confirm the token can see the Page")
     ap.add_argument("--regular", action="store_true", help="a regular Page video (long-form), not a Reel")
@@ -133,6 +142,11 @@ def main():
         print(f"[post_facebook] token works for the Page: {page.name()}"
               + (" (using the Page's own token)" if switched else ""))
         if args.check:
+            return 0
+        if args.image_url:
+            with open(args.caption_file, encoding="utf-8") as fh:
+                post_id = post_photo(page, args.image_url, fh.read().strip())
+            print(f"[post_facebook] done: https://www.facebook.com/{post_id}")
             return 0
         if not args.video_url:
             print("[post_facebook] --video-url is required to post")

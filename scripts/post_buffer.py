@@ -78,11 +78,13 @@ def read_text(path, default=""):
     return default
 
 
-def create_post(token, channel_id, text, video_url, metadata):
+def create_post(token, channel_id, text, video_url, metadata, image_url=None):
+    """A video post, or an image post when image_url is given (video_url is then ignored)."""
+    asset = {"image": {"url": image_url}} if image_url else {"video": {"url": video_url}}
     variables = {"input": {
         "channelId": channel_id,
         "text": text,
-        "assets": [{"video": {"url": video_url}}],
+        "assets": [asset],
         "mode": "shareNow",
         "schedulingType": "automatic",
         "needsApproval": False,
@@ -97,8 +99,10 @@ def create_post(token, channel_id, text, video_url, metadata):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--video-url", required=True,
+    ap.add_argument("--video-url", default=None,
                     help="Publicly reachable HTTPS URL of the finished .mp4.")
+    ap.add_argument("--image-url", default=None,
+                    help="Post this public image instead of a video (the daily chart posts).")
     ap.add_argument("--script", default="build/script.json")
     ap.add_argument("--caption-facebook", default="build/caption_meta.txt")
     ap.add_argument("--caption-tiktok", default="build/caption_tiktok.txt")
@@ -108,7 +112,10 @@ def main():
     ap.add_argument("--facebook-type", default="reel", choices=["reel", "post"],
                     help="'reel' for vertical Shorts; 'post' for a regular (long, 16:9) video.")
     args = ap.parse_args()
+    if not (args.video_url or args.image_url):
+        ap.error("--video-url or --image-url is required")
     platforms = {p.strip() for p in args.platforms.split(",") if p.strip()}
+    fb_type = "post" if args.image_url else args.facebook_type
 
     token = os.environ.get("BUFFER_API_KEY", "").strip()
     if not token:
@@ -135,14 +142,15 @@ def main():
     if fb_id:
         caption = read_text(args.caption_facebook) or f"{name} — {script.get('specialty','')}"
         ok, info = create_post(token, fb_id, caption, args.video_url,
-                               {"facebook": {"type": args.facebook_type}})
+                               {"facebook": {"type": fb_type}}, image_url=args.image_url)
         print(f"[post_buffer] facebook: {'posted ' + info if ok else 'FAILED ' + info}")
         failures += 0 if ok else 1
 
     if tt_id:
         caption = read_text(args.caption_tiktok) or f"{name} — {script.get('specialty','')}"
         ok, info = create_post(token, tt_id, caption, args.video_url,
-                               {"tiktok": {"isAiGenerated": True, "title": title[:90]}})
+                               {"tiktok": {"isAiGenerated": True, "title": title[:90]}},
+                               image_url=args.image_url)
         print(f"[post_buffer] tiktok: {'posted ' + info if ok else 'FAILED ' + info}")
         failures += 0 if ok else 1
 

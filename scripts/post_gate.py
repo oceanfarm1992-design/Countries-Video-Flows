@@ -22,6 +22,9 @@ WORLD_WORKFLOWS = {"daily-rotating-short", "daily-comparison-short", "daily-rank
 INDIA_WORKFLOWS = {"india-untold-short", "india-longform"}
 VIDEO_WORKFLOWS = WORLD_WORKFLOWS  # back-compat name
 INDIA_TAG_PREFIX = "india-"
+# The daily chart image posts (chart-world-..., chart-india-...) host their picture on a
+# release too, but an image post must never hold back a video, so the gap ignores them.
+CHART_TAG_PREFIX = "chart-"
 
 
 def _gh_json(args):
@@ -49,7 +52,8 @@ def channel_release_times(releases, channel="world"):
     is_india = channel == "india"
     return [datetime.fromisoformat(r["publishedAt"].replace("Z", "+00:00"))
             for r in releases
-            if r.get("publishedAt") and r.get("tagName", "").startswith(INDIA_TAG_PREFIX) == is_india]
+            if r.get("publishedAt") and not r.get("tagName", "").startswith(CHART_TAG_PREFIX)
+            and r.get("tagName", "").startswith(INDIA_TAG_PREFIX) == is_india]
 
 
 def spacing_block(now=None, min_gap_minutes=MIN_GAP_MINUTES, channel="world"):
