@@ -1,0 +1,187 @@
+name: weekly-bar-race
+
+# Once a week (Wednesdays from 14:00 UTC) a bar-chart race Short on the world channel
+# (scripts/bar_race.py): today's top 10 countries for one statistic racing year by year since
+# 2000, from the saved World Bank history, in one of the chart colour themes, with original
+# music. No AI in it. YouTube Shorts (direct API) + Facebook Reel and TikTok (Buffer).
+# It is a world video post: it keeps the 100-minute gap and the night blackout (post_gate).
+on:
+  schedule:
+    - cron: "13 * * * 3"
+    - cron: "43 * * * 3"   # second tick: GitHub drops many scheduled runs
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: "Skip the day/hour gate and run now"
+        type: boolean
+        default: true
+      dry_run:
+        description: "Dry run: build the video but do NOT create a release or post anywhere"
+        type: boolean
+        default: true
+      metric:
+        description: "Force a statistic id, e.g. gdp_nominal (blank = the one raced least recently)"
+        type: string
+        default: ""
+      theme:
+        description: "Force a colour theme (blank = the one used least recently)"
+        type: choice
+        options: ["", "paper", "night", "cream", "mint", "sky", "charcoal", "sunset", "slate"]
+        default: ""
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: weekly-bar-race
+  cancel-in-progress: false
+
+env:
+  TARGET_HOUR_UTC: "14"
+
+jobs:
+  build_and_post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Gate (Wednesdays, once a week, spaced from other world posts)
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_RUN: ${{ inputs.force_run }}
+          IS_SCHEDULE: ${{ github.event_name == 'schedule' }}
+        run: |
+          python - <<'EOF'
+          import json, os, subprocess, sys
+          from datetime import datetime, timedelta, timezone
+          sys.path.insert(0, "scripts")
+          from post_gate import spacing_block
+          now = datetime.now(timezone.utc)
+          force = os.environ.get("FORCE_RUN", "").lower() == "true" and os.environ.get("IS_SCHEDULE") != "true"
+          skip, reason = False, "ok"
+          if not force:
+              try:
+                  out = subprocess.run(["gh", "release", "list", "--limit", "100", "--json", "tagName"],
+                                       check=True, capture_output=True, text=True).stdout
+                  week = {(now - timedelta(days=d)).strftime("%Y%m%d") for d in range(6)}
+                  posted = any(r["tagName"].startswith("race-") and r["tagName"][5:13] in week
+                               for r in json.loads(out))
+              except Exception as exc:
+                  skip, reason, posted = True, f"could not read releases ({type(exc).__name__})", True
+              if not skip and now.weekday() != 2:
+                  skip, reason = True, "the bar-chart race posts on Wednesdays"
+              elif not skip and posted:
+                  skip, reason = True, "this week's race is already posted"
+              elif not skip and now.hour < int(os.environ["TARGET_HOUR_UTC"]):
+                  skip, reason = True, f"too early (now {now:%H:%M} UTC)"
+              elif not skip:
+                  wait = spacing_block(now, channel="world")
+                  if wait:
+                      skip, reason = True, wait
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"skip={'true' if skip else 'false'}\n")
+          print(f"[gate] {'SKIP: ' if skip else 'PROCEED: '}{reason}")
+          EOF
+
+      - name: Install system deps
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install python deps (no voice engines)
+        if: steps.gate.outputs.skip == 'false'
+        run: pip install $(grep -E '^(requests|numpy|openai|Pillow|num2words|google-auth|google-auth-oauthlib|google-api-python-client)==' requirements.txt)
+
+      - name: Build the race
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          METRIC: ${{ inputs.metric }}
+          THEME: ${{ inputs.theme }}
+        run: |
+          extra=()
+          [ -n "${METRIC:-}" ] && extra+=(--metric "$METRIC")
+          [ -n "${THEME:-}" ] && extra+=(--theme "$THEME")
+          python scripts/bar_race.py --out build/race "${extra[@]}"
+
+      - name: Quality check
+        if: steps.gate.outputs.skip == 'false'
+        run: python scripts/qa_video.py --video build/race/final.mp4
+
+      - name: Publish video as release asset
+        id: publish_asset
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="race-$(date -u +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" build/race/final.mp4 --title "$TAG" --notes "Weekly bar-chart race" --latest=false
+          echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/final.mp4" >> "$GITHUB_OUTPUT"
+
+      - name: Post to Facebook + TikTok (Buffer)
+        id: post_buffer
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        continue-on-error: true
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_ORG_ID: ${{ secrets.BUFFER_ORG_ID }}
+          BUFFER_FACEBOOK_CHANNEL_ID: ${{ secrets.BUFFER_FACEBOOK_CHANNEL_ID }}
+          BUFFER_TIKTOK_CHANNEL_ID: ${{ secrets.BUFFER_TIKTOK_CHANNEL_ID }}
+        run: |
+          python scripts/post_buffer.py --video-url "${{ steps.publish_asset.outputs.video_url }}" \
+            --script build/race/race.json --not-ai \
+            --caption-facebook build/race/caption_meta.txt --caption-tiktok build/race/caption_tiktok.txt \
+            --title-file build/race/yt_title.txt
+
+      - name: Post to YouTube (Direct API)
+        id: post_youtube
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        continue-on-error: true
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          python scripts/post_youtube.py --video build/race/final.mp4 --title-file build/race/yt_title.txt \
+            --desc-file build/race/caption_youtube.txt --tags-file build/race/yt_tags.txt \
+            --config config/countries.json
+
+      - name: Upload dry-run artifacts
+        if: always() && steps.gate.outputs.skip == 'false' && github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-bar-race
+          path: |
+            build/race/final.mp4
+            build/race/*.txt
+            build/race/race.json
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Append run to history log
+        if: always() && steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        run: |
+          LINE="$(date -u +%Y-%m-%dT%H:%M:%SZ),$(python -c "import json;d=json.load(open('build/race/race.json'));print(d['metric'])" 2>/dev/null || echo unknown),\"$(cat build/race/yt_title.txt 2>/dev/null)\",${{ steps.post_youtube.outcome }},${{ steps.post_buffer.outcome }},$(python -c "import json;print(json.load(open('build/race/race.json'))['theme'])" 2>/dev/null || echo unknown)"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            echo "$LINE" >> logs/history_race.csv
+            git add logs/history_race.csv
+            git commit -q -m "log: bar race $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push -q origin HEAD:main && break || sleep $((i * 5))
+          done
+
+      - name: Fail the run if a platform post failed
+        if: always() && steps.gate.outputs.skip == 'false' && (steps.post_youtube.outcome == 'failure' || steps.post_buffer.outcome == 'failure')
+        run: |
+          echo "::error::Posting failed -- YouTube: ${{ steps.post_youtube.outcome }}, Facebook/TikTok: ${{ steps.post_buffer.outcome }}"
+          exit 1

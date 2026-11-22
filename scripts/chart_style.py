@@ -85,15 +85,16 @@ def wrap(s, f, width):
     return lines + ([line] if line else [])
 
 
-def canvas(t):
+def canvas(t, size=(W, H)):
+    w, h = size
     if len(t["bg"]) == 1:
-        return Image.new("RGBA", (W, H), t["bg"][0] + (255,))
+        return Image.new("RGBA", (w, h), t["bg"][0] + (255,))
     (r1, g1, b1), (r2, g2, b2) = t["bg"]
-    img = Image.new("RGBA", (W, H))
+    img = Image.new("RGBA", (w, h))
     d = ImageDraw.Draw(img)
-    for y in range(H):
-        k = y / (H - 1)
-        d.line((0, y, W, y), fill=(int(r1 + (r2 - r1) * k), int(g1 + (g2 - g1) * k), int(b1 + (b2 - b1) * k), 255))
+    for y in range(h):
+        k = y / (h - 1)
+        d.line((0, y, w, y), fill=(int(r1 + (r2 - r1) * k), int(g1 + (g2 - g1) * k), int(b1 + (b2 - b1) * k), 255))
     return img
 
 

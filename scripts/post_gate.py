@@ -18,7 +18,7 @@ BLACKOUT_END = (21, 0)
 # an India post never delays a world post (or the reverse). India's releases are tagged
 # "india-..." and its workflow names are listed here.
 WORLD_WORKFLOWS = {"daily-rotating-short", "daily-comparison-short", "daily-rankings-short",
-                   "longform-video"}
+                   "longform-video", "weekly-bar-race"}
 INDIA_WORKFLOWS = {"india-untold-short", "india-longform"}
 VIDEO_WORKFLOWS = WORLD_WORKFLOWS  # back-compat name
 INDIA_TAG_PREFIX = "india-"

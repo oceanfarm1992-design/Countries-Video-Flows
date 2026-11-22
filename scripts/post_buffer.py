@@ -103,6 +103,8 @@ def main():
                     help="Publicly reachable HTTPS URL of the finished .mp4.")
     ap.add_argument("--image-url", default=None,
                     help="Post this public image instead of a video (the daily chart posts).")
+    ap.add_argument("--not-ai", action="store_true",
+                    help="TikTok label: no AI in this post (the bar-chart race: data, code-made music)")
     ap.add_argument("--script", default="build/script.json")
     ap.add_argument("--caption-facebook", default="build/caption_meta.txt")
     ap.add_argument("--caption-tiktok", default="build/caption_tiktok.txt")
@@ -149,7 +151,7 @@ def main():
     if tt_id:
         caption = read_text(args.caption_tiktok) or f"{name} — {script.get('specialty','')}"
         ok, info = create_post(token, tt_id, caption, args.video_url,
-                               {"tiktok": {"isAiGenerated": True, "title": title[:90]}},
+                               {"tiktok": {"isAiGenerated": not args.not_ai, "title": title[:90]}},
                                image_url=args.image_url)
         print(f"[post_buffer] tiktok: {'posted ' + info if ok else 'FAILED ' + info}")
         failures += 0 if ok else 1
