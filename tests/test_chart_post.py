@@ -56,6 +56,11 @@ def test_flux_schnell_picture_is_saved_and_the_prompt_forbids_text(tmp_path):
     assert body["input"]["prompt"].startswith("a port at dawn") and "no text" in body["input"]["prompt"]
 
 
+def test_the_illustration_style_asks_for_a_flat_drawing_on_white():
+    prompt = ri.build_prompt("a microscope", style="illustration")
+    assert prompt.startswith("a microscope") and "flat vector illustration" in prompt and "white background" in prompt
+
+
 def test_a_slow_prediction_is_polled_until_it_finishes(tmp_path):
     http = FakeReplicate({"status": "starting", "urls": {"get": "https://x/poll"}},
                          polls=[{"status": "processing", "urls": {"get": "https://x/poll"}},
@@ -97,10 +102,12 @@ CFG = {"hashtags_data": {"facebook": "#worldrankings #FertilityRate #statistics"
 
 
 def test_world_captions_name_the_top_three_the_source_and_the_ai_background():
-    title, kicker, rows, source, caps = cp.world_post(METRIC, RANKED, CFG, ai_bg=True)
+    title, subtitle, rows, source, caps = cp.world_post(METRIC, RANKED, CFG, ai_bg=True)
     fb = caps["facebook"]
-    assert title == "Highest Fertility Rates" and kicker.startswith("TOP 5")
-    assert "🥇 Chad: 6.03" in fb and "🥉 Niger" in fb and "Mali" not in fb
+    assert title == "Highest Fertility Rates"
+    assert subtitle.startswith("Top 5 countries, in births per woman")
+    assert rows[0]["label"] == "6.03"                       # the unit is said once, in the subtitle
+    assert "🥇 Chad: 6.03 births per woman" in fb and "🥉 Niger" in fb and "Mali" not in fb
     assert "Source: World Bank" in fb and cp.AI_NOTE in fb
     tags = fb.split("\n")[-1].split()
     assert tags[0] == "#FertilityRate" and len({t.lower() for t in tags}) == len(tags)
@@ -121,7 +128,40 @@ def test_the_images_are_drawn_at_feed_size(tmp_path, monkeypatch):
     line = rc.line_chart([(2000, 62.7), (2012, 68.1), (2024, 72.2)], [(2000, 67.0), (2024, 73.5)],
                          "Life expectancy in India", "INDIA 2000 → 2024", "62.7 yrs", "72.2 yrs",
                          ["Source: World Bank"], None, str(tmp_path / "line.jpg"))
-    assert Image.open(bar).size == Image.open(line).size == (1080, 1350)
+    bump = rc.bump_chart([(2000, ["A", "B", "C"]), (2012, ["B", "A", "D"]), (2024, ["D", "B", "A"])],
+                         "Biggest economies", "The top 3", ["Source: World Bank"], None, str(tmp_path / "bump.jpg"))
+    assert Image.open(bar).size == Image.open(line).size == Image.open(bump).size == (1080, 1350)
+
+
+def test_units_in_words_move_to_the_subtitle_but_symbols_stay():
+    assert cp.split_unit(["6.03 births per woman", "5.9 births per woman"]) == (["6.03", "5.9"], "births per woman")
+    assert cp.split_unit(["$27.7 trillion", "$18.7 trillion"]) == (["$27.7", "$18.7"], "trillion")
+    assert cp.split_unit(["$27.7 trillion", "$900 billion"])[1] == ""
+    assert cp.split_unit(["45.2%", "40.1%"]) == (["45.2%", "40.1%"], "")
+
+
+def test_then_and_now_columns_come_from_the_saved_history(monkeypatch):
+    countries = [{"iso2": c, "name": n} for c, n in (("US", "United States"), ("CN", "China"), ("IN", "India"))]
+    saved = {"US": [(2000, 10), (2012, 16), (2024, 29)], "CN": [(2000, 1), (2012, 8), (2024, 19)],
+             "IN": [(2000, 0.5), (2012, 1.8), (2024, 3.9)], "1W": [(2000, 30), (2012, 70), (2024, 110)]}
+    monkeypatch.setattr(cp.hist, "load", lambda code: saved)
+    monkeypatch.setattr(cp, "BUMP_MIN_COUNTRIES", 3)
+    cols = cp.bump_columns("NY.GDP.MKTP.CD", countries, top_n=2)
+    assert cols == [(2000, ["United States", "China"]), (2012, ["United States", "China"]),
+                    (2024, ["United States", "China"])]          # the World aggregate is never ranked
+    monkeypatch.setattr(cp, "BUMP_MIN_COUNTRIES", 4)
+    assert cp.bump_columns("NY.GDP.MKTP.CD", countries) is None  # too few countries reported
+
+
+def test_then_and_now_captions_name_the_newcomers():
+    metric = {"id": "gdp_nominal", "label": "GDP (Nominal)", "wb_indicator": "NY.GDP.MKTP.CD", "unit": "usd_big"}
+    cols = [(2000, ["United States", "Japan", "Mexico"]), (2012, ["United States", "China", "Japan"]),
+            (2025, ["United States", "China", "India"])]
+    title, subtitle, source, caps = cp.bump_post(metric, cols, CFG)
+    assert caps["title"] == "Countries by GDP (Nominal): 2000 vs 2025"
+    assert subtitle == "The top 10 countries in 2000, 2012 and 2025"
+    assert "New in the top 10 since 2000: China, India" in caps["facebook"]
+    assert "indicator NY.GDP.MKTP.CD" in caps["facebook"]
 
 
 def test_chart_releases_never_hold_back_a_video():
