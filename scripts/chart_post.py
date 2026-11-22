@@ -154,7 +154,8 @@ def chart_title(metric):
 
 
 def _topic_tag(metric):
-    return "#" + "".join(ch for ch in metric["label"].title() if ch.isalnum())
+    # drop apostrophes first: "Women's".title() is "Women'S" -> #WomenSWorkforce
+    return "#" + "".join(ch for ch in metric["label"].replace("'", "").replace("’", "").title() if ch.isalnum())
 
 
 def _tags(cfg, key, *extra):
