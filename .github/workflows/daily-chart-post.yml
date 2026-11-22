@@ -116,7 +116,7 @@ jobs:
             gh release create "$TAG" "$out/chart.jpg" --title "$TAG" --notes "Daily chart image post ($ch)" --latest=false
             URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/chart.jpg"
             if [ "$ch" = "world" ]; then
-              python scripts/post_buffer.py --image-url "$URL" --script /dev/null \
+              python scripts/post_buffer.py --image-url "$URL" --script "$out/post.json" \
                 --caption-facebook "$out/caption_facebook.txt" --caption-tiktok "$out/caption_tiktok.txt" \
                 --title-file "$out/title.txt" && status=success || status=failure
             else
@@ -126,14 +126,21 @@ jobs:
             [ "$status" = "success" ] || failed=1
             METRIC_ID=$(python -c "import json;print(json.load(open('$out/post.json'))['metric'])")
             TITLE=$(cat "$out/title.txt")
-            echo "$(date -u +%Y-%m-%dT%H:%M:%SZ),$ch,$METRIC_ID,\"$TITLE\",$status" >> logs/history_charts.csv
+            LOG_LINES="${LOG_LINES:-}$(date -u +%Y-%m-%dT%H:%M:%SZ),$ch,$METRIC_ID,\"$TITLE\",$status"$'\n'
           done
-          if [ "$DRY_RUN" != "true" ] && [ -f logs/history_charts.csv ]; then
+          if [ -n "${LOG_LINES:-}" ]; then
+            # The checkout is the commit this run was started from, which can be behind main
+            # (a queued run, or another workflow's log commit), so append to the LATEST log:
+            # start from origin/main each try. Only the log file is ever changed here.
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add logs/history_charts.csv
-            git commit -m "log: chart posts $(date -u +%Y-%m-%dT%H:%M:%SZ) ($CHANNELS)" || echo "nothing to commit"
-            for i in 1 2 3; do git pull --rebase --autostash && git push && break || sleep $((i * 5)); done
+            for i in 1 2 3; do
+              git fetch -q origin main && git reset -q --hard origin/main
+              printf '%s' "$LOG_LINES" >> logs/history_charts.csv
+              git add logs/history_charts.csv
+              git commit -q -m "log: chart posts $(date -u +%Y-%m-%dT%H:%M:%SZ) ($CHANNELS)"
+              git push -q origin HEAD:main && break || sleep $((i * 5))
+            done
           fi
           exit $failed
 
