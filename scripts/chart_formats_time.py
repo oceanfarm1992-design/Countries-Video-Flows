@@ -314,8 +314,10 @@ def india_then_now(post, india):
     y0 = min(p[0][0] for _, _, p in rows)
     y1 = max(p[-1][0] for _, _, p in rows)
     bottom = footer_top(post.source) - 30
-    text(img, (LEFT, top), f"■ {y0}", font(30, 800), t["sub"])
-    text(img, (LEFT + 150, top), f"■ {y1}", font(30, 800), INDIA_C)
+    d = ImageDraw.Draw(img)
+    for x, yr, fill in ((LEFT, y0, t["track"]), (LEFT + 160, y1, INDIA_C)):   # legend matches the bars
+        d.rectangle((x, top + 6, x + 26, top + 32), fill=fill, outline=t["sub"], width=2)
+        text(img, (x + 38, top + 19), str(yr), font(30, 800), t["ink"], anchor="lm")
     row0 = top + 60
     rh = (bottom - row0) / len(rows)
     vmax = max(max(v for _, v in pts) for _, _, pts in rows) or 1
