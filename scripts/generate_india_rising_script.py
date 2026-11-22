@@ -152,7 +152,8 @@ def narration(metric, f):
     """Segments: hook, the start, the climb, today, the world comparison, the call to action."""
     u = metric["unit"]
     up = metric["better"] == "up"
-    segs = [{"text": f"Watch how India changed since {f['y0']}.", "visual": "chart_intro"},
+    # names the span, not the start year: "since 2000. In 2000, ..." was heard as "since 2000 and 2000"
+    segs = [{"text": f"Watch how India changed in {f['y1'] - f['y0']} years.", "visual": "chart_intro"},
             {"text": metric["line"].format(y=f["y0"], v=spoken(u, f["v0"])), "visual": "chart_start"},
             {"text": "Now watch the line, year by year.", "visual": "chart_grow"},
             {"text": f"By {f['ym']}, {spoken(u, f['vm'])}.", "visual": "chart_grow"},

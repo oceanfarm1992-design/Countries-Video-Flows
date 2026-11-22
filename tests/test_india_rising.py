@@ -81,3 +81,11 @@ def test_the_last_year_is_reached_even_when_the_voice_never_names_it():
 
 def test_india_rising_ends_with_its_own_call_to_action():
     assert "India you never knew" not in gen.CTA
+
+
+def test_the_start_year_is_not_said_twice_in_a_row():
+    f = {"y0": 2000, "v0": 62.7, "ym": 2012, "vm": 68.1, "y1": 2024, "v1": 72.2, "w1": 73.5}
+    metric = next(m for m in gen.METRICS if m["id"] == "life")
+    segs = gen.narration(metric, f)
+    assert segs[0]["text"] == "Watch how India changed in 24 years."
+    assert "2000" not in segs[0]["text"] and "2000" in segs[1]["text"]
