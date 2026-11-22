@@ -88,7 +88,12 @@ def illustration(path, box, opacity=0.95):
     return pic, (x, y)
 
 
-def place(img, art):
+ART_LEFT = W - 270      # the illustration lives top-right, beside the title, never over the data
+
+
+def place_art(img, art_path, bottom):
+    """The illustration in the top-right corner, from the top edge down to `bottom`."""
+    art = illustration(art_path, (ART_LEFT, 24, W - 36, max(150, bottom - 16)), opacity=0.95)
     if art:
         img.alpha_composite(art[0], art[1])
 
@@ -175,9 +180,9 @@ def bar_chart(rows, title, subtitle, source_lines, art_path, out, cache_dir, bar
               palette=DEFAULT_PALETTE, brand=""):
     """rows: [{rank, name, iso2, value (number), label (formatted)}], best first."""
     img = canvas()
-    top = header(img, title, subtitle)
+    top = header(img, title, subtitle, right_limit=ART_LEFT - 20)
     bottom = H - 90 - 34 * len(source_lines)
-    place(img, illustration(art_path, (W - 470, bottom - 470, W - 40, bottom - 10)))
+    place_art(img, art_path, top)
     rh = (bottom - top) / max(1, len(rows))
     name_r = 390
     flag_x = name_r + 14
@@ -211,9 +216,9 @@ def bump_chart(columns, title, subtitle, source_lines, art_path, out, brand=""):
     """columns: [(year, [country names, best first])] -- usually 3 of them. The same country
     is joined by a band from column to column, so climbs and falls are easy to follow."""
     img = canvas()
-    top = header(img, title, subtitle) + 10
+    top = header(img, title, subtitle, right_limit=ART_LEFT - 20) + 10
     bottom = H - 100 - 34 * len(source_lines)
-    place(img, illustration(art_path, (W - 300, 40, W - 40, 250), opacity=0.9))
+    place_art(img, art_path, top - 10)
     n_cols, n_rows = len(columns), max(len(c[1]) for c in columns)
     pill_w, gap = 286, (RIGHT - LEFT - 286 * n_cols) / max(1, n_cols - 1)
     xs = [LEFT + i * (pill_w + gap) for i in range(n_cols)]
@@ -264,8 +269,8 @@ def line_chart(india, world, title, subtitle, start_label, end_label, source_lin
                brand="Untold India"):
     """india/world: [(year, value)]; start_label/end_label: the formatted first and last values."""
     img = canvas()
-    place(img, illustration(art_path, (W - 330, 30, W - 40, 300), opacity=0.9))
-    top = header(img, title, subtitle, right_limit=W - 340)
+    top = header(img, title, subtitle, right_limit=ART_LEFT - 20)
+    place_art(img, art_path, top + 10)
     y0, y1 = india[0][0], india[-1][0]
     big, small = font(78, 900), font(30, 600)
     text(img, (LEFT + 30, top), str(y0), small, SUB)
