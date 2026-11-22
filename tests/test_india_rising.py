@@ -62,3 +62,22 @@ def test_world_totals_never_squash_indias_line():
 def test_comparable_world_average_is_kept():
     elec = {"india": PTS, "world": WORLD, "labels": {}}
     assert ren.Chart(elec, "pct", {}).world == WORLD
+
+
+def test_the_year_counter_follows_the_years_the_voice_names():
+    segs = [{"text": "Watch how India changed since 2000."}, {"text": "In 2000, Indians lived 63 years."},
+            {"text": "Now watch the line."}, {"text": "By 2012, 68 years."}, {"text": "By 2024, 72 years."},
+            {"text": "Up 9 years since 2000."}]
+    keys = ren.year_keyframes(segs, [3, 3, 2, 2, 2, 5], 2000, 2024)
+    assert [y for _, y in keys] == [2000, 2012, 2024]       # never back to 2000 at the end
+    assert keys[0][0] == 6 and 9 < keys[1][0] < 10 and 11 < keys[2][0] < 12
+    assert 2000 < ren.year_at(8, keys) < 2012               # already climbing, not waiting
+
+
+def test_the_last_year_is_reached_even_when_the_voice_never_names_it():
+    keys = ren.year_keyframes([{"text": "In 2000, 63 years."}, {"text": "Look at it now."}], [3, 6], 2000, 2024)
+    assert keys[-1] == (7.0, 2024)
+
+
+def test_india_rising_ends_with_its_own_call_to_action():
+    assert "India you never knew" not in gen.CTA

@@ -337,7 +337,7 @@ def main():
         cfg = json.load(f)["video"]
 
     hook = "" if args.no_hook else script.get("hook", "STAY STRONG")
-    cta = cfg.get("cta_text", "Follow for daily wisdom")
+    cta = script.get("cta_text") or cfg.get("cta_text", "Follow for daily wisdom")
 
     # speech_end_time guards against the same TTS trailing-silence padding fixed in
     # prepend_intro() below: if it ever hit the main narration (not just the short

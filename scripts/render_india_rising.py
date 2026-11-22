@@ -17,6 +17,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import subprocess
 
 from PIL import Image, ImageDraw
@@ -32,6 +33,8 @@ WORLD_C = (150, 160, 190)
 TAIL_PAD = 0.5
 LAYER_TOP, LAYER_H = 200, 880        # the chart layer covers y=200..1080 of the frame
 PANEL = (60, 230, 1020, 1075)        # translucent card behind title, counter and chart
+HEADER_IN = 3.7                      # the hook card (assemble_video.HOOK_SECONDS) covers the
+                                     # heading until then, so it fades in afterwards
 
 
 def eval_line(points, year):
@@ -51,6 +54,37 @@ def progress_at(T, marks):
     if T <= start:
         return 0.0
     return mk.ease_io(min(1.0, (T - start) / max(0.1, finish - start)))
+
+
+def year_keyframes(segments, durs, y0, y1):
+    """(time, year) points the line passes through: the start year is held while the voice
+    says it, then the line climbs so each later year the voice names is reached while it is
+    said. The counter never waits at the start year (the 11-21 Short sat on "2000" for 7 s
+    and then rushed to 2024 in 4 s)."""
+    keys, t = [(0.0, y0)], 0.0
+    for seg, dur in zip(segments, durs):
+        named = [int(y) for y in re.findall(r"\b(?:19|20)\d\d\b", seg.get("text", ""))]
+        named = [y for y in named if y0 <= y <= y1]
+        if named:
+            year = max(named)
+            if year == y0 and keys[-1][1] == y0:
+                keys[-1] = (t + dur, y0)
+            elif year > keys[-1][1]:
+                keys.append((t + 0.6 * dur, year))
+        t += dur
+    if keys[-1][1] < y1:  # the narration never named the last year: arrive before the end
+        keys.append((max(keys[-1][0] + 1.0, t - 2.0), y1))
+    return keys
+
+
+def year_at(T, keys):
+    """The year the line has reached at time T, eased between keyframes."""
+    if T <= keys[0][0]:
+        return keys[0][1]
+    for (t0, a), (t1, b) in zip(keys, keys[1:]):
+        if T <= t1:
+            return a + (b - a) * mk.ease_io((T - t0) / max(0.1, t1 - t0))
+    return keys[-1][1]
 
 
 class Chart:
@@ -130,8 +164,10 @@ def make_scene(chart_data, unit, labels, title, marks, offset, overlay=False):
     def scene(t):
         T = offset + t
         frame = base.copy()
-        p = progress_at(T, marks)
-        head_year = chart.y0 + p * (chart.y1 - chart.y0)
+        if marks.get("keys"):
+            head_year = min(chart.y1, max(chart.y0, year_at(T, marks["keys"])))
+        else:
+            head_year = chart.y0 + progress_at(T, marks) * (chart.y1 - chart.y0)
         layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         d = ImageDraw.Draw(layer)
         # World average: dashed, fades in with the comparison beat
@@ -156,10 +192,12 @@ def make_scene(chart_data, unit, labels, title, marks, offset, overlay=False):
         d.ellipse((hx - r, hy - r, hx + r, hy + r), fill=(255, 255, 255, 255), outline=INDIA + (255,), width=6)
         frame.alpha_composite(layer)
         # Title, counter and source
-        mk.draw_text(frame, (W / 2, 300), title.upper(), title_f, mk.TEXT + (255,), anchor="mm")
+        a = int(255 * mk.ease_out(mk.phase(T, HEADER_IN, 0.4)))
         year_now = int(round(head_year))
-        mk.draw_text(frame, (W / 2, 400), str(year_now), mid, mk.TEXT_DIM + (255,), anchor="mm")
-        mk.draw_text(frame, (W / 2, 515), chart.label_for(year_now), big, INDIA + (255,), anchor="mm")
+        if a:
+            mk.draw_text(frame, (W / 2, 300), title.upper(), title_f, mk.TEXT + (a,), anchor="mm")
+            mk.draw_text(frame, (W / 2, 400), str(year_now), mid, mk.TEXT_DIM + (a,), anchor="mm")
+            mk.draw_text(frame, (W / 2, 515), chart.label_for(year_now), big, INDIA + (a,), anchor="mm")
         mk.draw_text(frame, (W / 2, 1052), "Source: World Bank", small, mk.TEXT_DIM + (255,), anchor="mm")
         if overlay:
             return frame.crop((0, LAYER_TOP, W, LAYER_TOP + LAYER_H))
@@ -227,7 +265,11 @@ def main():
     duration, src = resolve_duration(script, video_cfg, args.audio)
     durs = segment_durations(script, duration)
     marks = beat_marks(segments, durs)
+    pts = script["chart"]["india"]
+    marks["keys"] = year_keyframes(segments, durs, pts[0][0], pts[-1][0])
     metric = script["metric"]
+    print(f"[render_india_rising] year keyframes: "
+          + ", ".join(f"{y} at {t:.1f}s" for t, y in marks["keys"]))
     print(f"[render_india_rising] {len(segments)} beats, {duration:.1f}s (from {src})")
 
     broll = load_broll(args.out)

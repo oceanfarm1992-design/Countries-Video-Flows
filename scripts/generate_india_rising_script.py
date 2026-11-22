@@ -198,7 +198,7 @@ def main():
 
     record = {
         "id": f"rising-{metric['id']}", "name": "India", "title": metric["title"], "author": "India",
-        "series": "india_rising", "hook": hook, "narration": text, "segments": segments,
+        "series": "india_rising", "hook": hook, "cta_text": CTA.rstrip("."), "narration": text, "segments": segments,
         "broll": metric["broll"],
         "narration_source": "template", "data_source": source, "iso2": "IN",
         "metric": {k: metric[k] for k in ("id", "code", "title", "unit", "better")},
