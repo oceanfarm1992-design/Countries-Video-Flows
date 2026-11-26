@@ -35,7 +35,7 @@ HISTORY_LOG = "logs/history_report_card.csv"
 THEN_YEAR = 2005
 THEN_WINDOW = 2          # a "then" reading may be up to this many years from THEN_YEAR
 INDIA_MIN_CLIMB = 0.05   # India's position must improve by 5+ percentage points of the field
-INDIA_ROWS = (5, 6)      # at least 5 subjects, at most 6 (the voice needs time for then and now)
+INDIA_ROWS = (4, 5)      # at least 4 subjects, at most 5 (then and now take ~25 spoken words each)
 MIN_SUBJECTS = 6
 PASS_GRADE = "C"       # the world edition grades countries whose overall is C or better
 
@@ -45,7 +45,7 @@ SUBJECTS = [
     ("Health", ["life_exp", "infant_mort"], "{label} is {value}"),
     ("Education", ["tertiary_enrol", "secondary_enrol"], "{label} is {value}"),
     ("Internet", ["internet", "broadband"], "{label} is {value}"),
-    ("Safety", ["homicide", "political_stability"], "{label} is {value}"),
+    ("Safety", ["homicide", "political_stability"], "{label} is {value}"),   # homicide: see _phrase
     ("Clean air", ["pm25"], "fine dust in the air averages {value}"),
     ("Government", ["gov_effectiveness", "corruption_control"], "{label} is {value}"),
     ("Jobs", ["unemployment", "employment"], "{label} is {value}"),
@@ -191,7 +191,18 @@ def shown_value(stat, value):
     return format_value(stat["unit"], value)
 
 
+def _then_and_now(stat, then, now):
+    """'277 to 80 per 100,000 births' -- the unit is said once when both figures share it."""
+    a, b = spoken_value(stat, then), spoken_value(stat, now)
+    head_a, _, tail_a = a.partition(" ")
+    if tail_a and b.endswith(" " + tail_a):
+        a = head_a
+    return f"{a} to {b}"
+
+
 def _phrase(template, stat, value):
+    if stat["id"] == "homicide":   # "the murder rate is 0.2 per 100,000 people" was heard as "0.2%"
+        return f"there are {value:.1f} murders a year for every 100,000 people"
     return template.format(label=SPOKEN_LABELS.get(stat["id"], stat["label"].lower()),
                            value=spoken_value(stat, value))
 
@@ -254,8 +265,7 @@ def india_rows(known, stats=None, then_year=THEN_YEAR):
                              "then_text": shown_value(stat, then["value"]),
                              "said": _phrase(template, stat, now["value"]),
                              "said_change": f"{SPOKEN_LABELS.get(sid, stat['label'].lower())} went from "
-                                            f"{spoken_value(stat, then['value'])} in {then['year']} to "
-                                            f"{spoken_value(stat, now['value'])} today",
+                                            f"{_then_and_now(stat, then['value'], now['value'])}",
                              "code": stat["code"]})
                 break
     if len(rows) > INDIA_ROWS[1]:   # keep the biggest climbs, in subject order
@@ -270,12 +280,12 @@ def world_script(name, rows):
     best = min(rows, key=lambda r: r["now"]["rank"] / r["now"]["total"])
     worst = max(rows, key=lambda r: r["now"]["rank"] / r["now"]["total"])
     segs = [{"text": f"This is {possessive(name)} report card: {len(rows)} subjects, each graded against every "
-                     f"country with real World Bank data. Top fifth of the world gets an A.", "visual": "intro"}]
+                     f"country with real World Bank data. The top 20 percent of countries get grade A.", "visual": "intro"}]
     for r in rows:
         segs.append({"text": f"{r['subject']}: {r['said']}, {ordinal(r['now']['rank'])} in the world. "
                              f"Grade {r['now']['grade']}.", "visual": r["stat"]})
     segs.append({"text": f"Best subject: {best['subject'].lower()}. Most room to grow: {worst['subject'].lower()}. "
-                         f"Overall grade: {final}. What grade would your country get? Comment below and follow "
+                         f"Overall: grade {final}. What grade would your country get? Comment below and follow "
                          f"for more.", "visual": "outro"})
     return segs, final
 
@@ -285,11 +295,12 @@ def india_script(rows, then_year):
                      f"against every country with real World Bank data, then and now.", "visual": "intro"}]
     for r in rows:
         t, n = r["then"], r["now"]
-        change = (f"up from {t['grade']} to {n['grade']}" if t["grade"] != n["grade"]
-                  else f"still a {n['grade']}, but climbing")
-        segs.append({"text": f"{r['subject']}: {r['said_change']}. "
-                             f"India moved from {ordinal(t['rank'])} to {ordinal(n['rank'])} in the world. "
-                             f"Grade {change}.", "visual": r["stat"]})
+        # every letter is said as "grade X": the voice reads a bare "A" as the word "a"
+        change = (f"Up from grade {t['grade']} to grade {n['grade']}" if t["grade"] != n["grade"]
+                  else f"Still grade {n['grade']}, but climbing")
+        segs.append({"text": f"{r['subject']}: {r['said_change']}, "
+                             f"{ordinal(t['rank'])} to {ordinal(n['rank'])} in the world. "
+                             f"{change}.", "visual": r["stat"]})
     segs.append({"text": "Real progress, real numbers. Which subject surprised you? Comment below and follow "
                          "for more of India's story.", "visual": "outro"})
     return segs
@@ -316,7 +327,7 @@ def sources(rows, edition):
             t = r["then"]
             line += f" (was {r['then_text']} in {t['year']}, {ordinal(t['rank'])} of {t['total']} → {t['grade']})"
         lines.append(line)
-    lines.append("Grades: top fifth of countries with data = A, next fifths B, C, D, bottom fifth = F.")
+    lines.append("Grades: top 20% of countries with data = A, next 20% B, then C, D, bottom 20% = F.")
     codes = ", ".join(dict.fromkeys(r["code"] for r in rows))
     return {"lines": lines, "credit": "Source: World Bank, World Development Indicators and Worldwide "
                                        "Governance Indicators",
@@ -332,7 +343,7 @@ def build(edition, countries, country=None, history=None):
         segs = india_script(rows, THEN_YEAR)
         return {"edition": "india", "iso2": "IN", "country": "India", "rows": rows, "segments": segs,
                 "overall": None, "title": f"India's Report Card: {THEN_YEAR} vs Today",
-                "hook": f"INDIA'S REPORT CARD: {THEN_YEAR} VS TODAY"}
+                "hook": f"India's Report Card: {THEN_YEAR} vs Today"}
     if country:
         order = [country]
     else:
@@ -394,12 +405,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--edition", choices=("world", "india"), default="world")
     ap.add_argument("--country", default=None, help="World edition: force an ISO2 code")
-    ap.add_argument("--config", default="config/countries.json")
+    ap.add_argument("--config", default="config/countries.json", help="Captions/hashtags config")
+    ap.add_argument("--countries-config", default="config/countries.json",
+                    help="The full country list the grades are measured against")
     ap.add_argument("--out", default="build")
     args = ap.parse_args()
     with open(args.config, encoding="utf-8") as fh:
         config = json.load(fh)
-    card = build(args.edition, config["countries"], (args.country or "").upper() or None)
+    with open(args.countries_config, encoding="utf-8") as fh:
+        countries = json.load(fh)["countries"]
+    card = build(args.edition, countries, (args.country or "").upper() or None)
     seed = (date.today() - date(2026, 1, 1)).days
     write(card, args.out, config, seed)
     print(f"[report_card] {card['title']}: " + ", ".join(

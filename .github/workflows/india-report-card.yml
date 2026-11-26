@@ -108,7 +108,7 @@ jobs:
 
       - name: Grade India, then vs now (World Bank data, saved weekly in config/wb_history)
         if: steps.gate.outputs.skip == 'false'
-        run: python scripts/report_card.py --edition india --config config/india.json
+        run: python scripts/report_card.py --edition india --config config/india.json --countries-config config/countries.json
 
       - name: Install the voice engine (own voice)
         if: steps.gate.outputs.skip == 'false'

@@ -97,7 +97,7 @@ def test_india_card_keeps_only_subjects_where_india_really_climbed(monkeypatch):
     jobs = segs[2]["text"]
     # the figure fell (good news): never "unemployment is 20.5%, up from 80.5%"
     assert "unemployment went from 80.5% in 2005 to 20.5% today." in jobs and "%, up from" not in jobs
-    assert "India moved from 82nd to 22nd in the world. Grade up from F to B." in jobs
+    assert "India moved from 82nd to 22nd in the world. Up from grade F to grade B." in jobs
 
 
 def test_report_cards_post_on_saturdays_and_count_for_the_right_channel():

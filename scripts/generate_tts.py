@@ -107,6 +107,10 @@ PRONUNCIATION_FIXUPS = {
     "Uttarakhand": "Oo-ta-ra-khand",
     "Spiti": "Speetee",
     "Meghalaya": "Megha-laya",
+    # Report card grades: a bare capital A is read as the word "a" (heard as "grade 8" on
+    # 2026-11-26), so the letter is respelled; the other grade letters read fine.
+    "Grade A": "Grade ay",
+    "grade A": "grade ay",
 }
 
 

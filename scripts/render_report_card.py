@@ -232,7 +232,7 @@ def make_scene(kind, p):
                 mk.shadowed_panel(frame, box)
                 mk.draw_text(frame, (W / 2, box[1] + 120), p["intro_line"], mk.fit_font(p["intro_line"], 46, 28, 860),
                              mk.TEXT + (int(255 * b),), anchor="mm", shadow=0)
-                mk.draw_text(frame, (W / 2, box[1] + 230), "Top fifth of the world = A  ·  bottom fifth = F",
+                mk.draw_text(frame, (W / 2, box[1] + 230), "Top 20% of countries = A  ·  bottom 20% = F",
                              mk.font(32, 600), mk.TEXT_DIM + (int(255 * b),), anchor="mm", shadow=0)
             return frame
         return scene
