@@ -56,6 +56,9 @@ CACHE_PATH = "config/rankings_stats_cache.json"
 CACHE_FRESH_HOURS = 12
 CACHE_MAX_AGE_DAYS = 30  # a stale-fallback ceiling -- beyond this, treat as no data at all
 MAX_AGE_YEARS = 3        # live rows older than (newest_year - this) are dropped before ranking
+# Units ranked on the figure as shown: two governance scores that both read "+1.71" are a tie,
+# not "number 6" and "number 7" (the estimates' own margin of error is far wider anyway).
+RANK_DECIMALS = {"wgi": 2}
 REQUEST_TIMEOUT = 30
 PER_PAGE = 20000  # comfortably covers every country x every year in DATE_RANGE
 
@@ -274,7 +277,8 @@ def get_ranked(metric_id, countries, top_n=None, metrics_cfg=None):
             candidates.append({
                 "iso2": iso2,
                 "country_name": country["name"],
-                "value": v["value"],
+                "value": round(v["value"], RANK_DECIMALS[metric["unit"]]) if metric.get("unit") in RANK_DECIMALS
+                else v["value"],
                 "year": v["year"],
                 "source_label": metric.get("source_label", "World Bank"),
             })

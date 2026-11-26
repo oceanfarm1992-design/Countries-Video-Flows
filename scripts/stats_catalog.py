@@ -10,6 +10,7 @@ scripts/build_stats_catalog.py) in the shapes the chart posts and bar races alre
 """
 import json
 
+import fetch_rankings_stats as frs
 import save_history_snapshot as hist
 
 PATH = "config/stats_catalog.json"
@@ -48,7 +49,8 @@ def ranked(metric, countries, top_n=10):
     for iso, pts in hist.load(metric["wb_indicator"]).items():
         if iso in names and pts:
             y, v = max(pts)
-            latest[iso] = (y, v)
+            digits = frs.RANK_DECIMALS.get(metric.get("unit"))
+            latest[iso] = (y, round(v, digits) if digits is not None else v)
     if not latest:
         return []
     newest = max(y for y, _ in latest.values())

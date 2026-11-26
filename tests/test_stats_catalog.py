@@ -113,3 +113,31 @@ def test_batch_two_scores_explain_their_scale_and_researchers_read_per_million()
     assert "literacy" not in batch["positive"] and "poverty" not in batch["negative"]
     gini = sv.entry(stats["gini"], batch["negative"]["gini"])
     assert gini["tone"] == "serious" and "Gini index" in gini["note"]
+
+
+def test_governance_scores_that_look_the_same_are_a_tie(monkeypatch):
+    saved = {"FI": [(2025, 2.0131)], "DK": [(2025, 2.0074)], "LU": [(2025, 1.7112)], "LI": [(2025, 1.7071)]}
+    monkeypatch.setattr(sc.hist, "load", lambda code: saved)
+    countries = [{"iso2": c, "name": c} for c in saved]
+    metric = sc.as_metric({"id": "rl", "code": "GOV_WGI_RL.EST", "cat": "Government", "label": "Rule of law",
+                           "title": "Strongest Rule of Law", "unit": "wgi", "dir": "up", "latest": 2025})
+    rows = sc.ranked(metric, countries)
+    assert [(r["rank"], r["tied"]) for r in rows] == [(1, True), (1, True), (3, True), (3, True)]
+    monkeypatch.setattr(frs, "_get_live_values", lambda code, known_iso2=None: {
+        iso: {"value": pts[0][1], "year": 2025} for iso, pts in saved.items()})
+    cfg = {"metrics": [{"id": "rl", "unit": "wgi", "source_type": "live", "wb_indicator": "X",
+                        "sort_direction": "desc"}]}
+    live = frs.get_ranked("rl", countries, top_n=4, metrics_cfg=cfg)
+    assert [r["rank"] for r in live] == [1, 1, 3, 3] and live[0]["value"] == 2.01
+
+
+def test_catalogue_notes_are_read_word_for_word(monkeypatch):
+    import generate_rankings_script as g
+    src = open(g.__file__, encoding="utf-8").read()
+    assert 'metric.get("catalog_batch") and metric.get("note")' in src
+    metric = {"id": "cat_gini", "label": "Income inequality (Gini)", "display_label": "Most Unequal Countries",
+              "unit": "index", "compact_phrasing": True, "catalog_batch": True,
+              "countdown_phrase": "most unequal countries by income", "note": "only recent surveys count"}
+    ranked = [{"rank": 1, "country_name": "Colombia", "iso2": "CO", "value": 54.4, "tied": False}]
+    _, narration, _ = g._fallback_script(metric, ranked)
+    assert "One note before we start: only recent surveys count." in narration

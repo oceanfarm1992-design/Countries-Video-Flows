@@ -536,7 +536,13 @@ def main():
     openai_cfg = config.get("openai", {})
     api_key = ai_client.available()
 
-    if OPENAI_AVAILABLE and api_key:
+    # A catalogue statistic's note (the scale, who is counted) must be heard word for word;
+    # GPT tends to shorten it away, so those use the template, which reads it verbatim.
+    if metric.get("catalog_batch") and metric.get("note"):
+        print("[generate_rankings_script] catalogue statistic with a note -- template script reads it verbatim")
+        hook, narration, segments = _fallback_script(metric, ranked, max_words)
+        source = "fallback"
+    elif OPENAI_AVAILABLE and api_key:
         print(f"[generate_rankings_script] calling OpenAI {openai_cfg.get('model', 'gpt-4o-mini')} ...")
         source = None
         # Two attempts: a malformed shape or an API error now gets the same one retry
