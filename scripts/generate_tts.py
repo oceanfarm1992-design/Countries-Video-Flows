@@ -108,9 +108,12 @@ PRONUNCIATION_FIXUPS = {
     "Spiti": "Speetee",
     "Meghalaya": "Megha-laya",
     # Report card grades: a bare capital A is read as the word "a" (heard as "grade 8" on
-    # 2026-11-26), so the letter is respelled; the other grade letters read fine.
-    "Grade A": "Grade ay",
-    "grade A": "grade ay",
+    # 2026-11-26) and "ay" as "I"; "aey" was heard as "A" every time. Other letters read fine.
+    "Grade A": "Grade aey",
+    "grade A": "grade aey",
+    # heard as "missiles"; "meazles" was heard as "measles" (2026-11-26)
+    "measles": "meazles",
+    "Measles": "Meazles",
 }
 
 
