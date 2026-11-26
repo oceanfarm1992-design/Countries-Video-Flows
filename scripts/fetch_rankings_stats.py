@@ -389,7 +389,10 @@ def format_value(unit, value):
 def _catalog_unit(unit, value):
     """Units added with the 30-category statistics catalogue (config/stats_catalog.json)."""
     if unit == "per_1000":
-        return f"{value:.1f} per 1,000"
+        # two decimals under 10 when they matter: 6.62 and 6.58 must not both read "6.6"
+        # at different ranks; trailing zeros dropped ("9.50" -> "9.5")
+        shown = f"{value:.2f}".rstrip("0").rstrip(".") if value < 10 else f"{value:.1f}"
+        return f"{shown} per 1,000"
     if unit == "per_100k_births":
         return f"{value:,.0f} per 100k births"
     if unit == "per_100":

@@ -75,7 +75,8 @@ def test_rankings_compare_like_with_like_years(monkeypatch):
 
 
 def test_new_units_read_naturally():
-    assert frs.format_value("per_1000", 2.53) == "2.5 per 1,000"
+    assert frs.format_value("per_1000", 2.53) == "2.53 per 1,000"
+    assert frs.format_value("per_1000", 9.5) == "9.5 per 1,000" and frs.format_value("per_1000", 12.34) == "12.3 per 1,000"
     assert frs.format_value("wgi", 1.8432) == "+1.84"
     assert frs.format_value("tonnes_big", 7_400_000) == "7.4M tonnes"
     assert frs.format_value("kwh", 12345.6) == "12,346 kWh"
