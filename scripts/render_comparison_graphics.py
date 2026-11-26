@@ -28,7 +28,7 @@ import os
 from PIL import Image, ImageDraw, ImageFont
 
 from generate_intro import fetch_flag
-from fetch_country_stats import format_value
+import comparison_rules
 from render_geography_map import resolve_duration
 
 CANVAS = (1080, 1920)
@@ -190,16 +190,17 @@ def render_table(canvas, rows, highlight_label):
         _draw_centered(draw, w / 2, mid_y - label_font.size / 2 - (26 if is_hl else 16),
                        row["label"].upper(), label_font, label_color)
 
-        val_a = format_value(row["unit"], row["value_a"])
-        val_b = format_value(row["unit"], row["value_b"])
+        val_a = comparison_rules.shown(row, row["value_a"])
+        val_b = comparison_rules.shown(row, row["value_b"])
         va_w = _text_w(draw, val_a, value_font_a)
         vb_w = _text_w(draw, val_b, value_font_b)
         vy = mid_y + (0 if is_hl else 2)
         draw.text((w * 0.27 - va_w / 2, vy), val_a, font=value_font_a, fill=value_color)
         draw.text((w * 0.73 - vb_w / 2, vy), val_b, font=value_font_b, fill=value_color)
 
-        if row["comparable"]:
-            winner_x = w * 0.27 if row["value_a"] > row["value_b"] else w * 0.73
+        won = comparison_rules.winner(row)
+        if won:
+            winner_x = w * 0.27 if won == "a" else w * 0.73
             arrow_font = _font(True, 26 if is_hl else 18)
             arrow_color = ACCENT if is_hl else (170, 140, 60)
             arrow_w = _text_w(draw, "\u25b2", arrow_font)
@@ -221,8 +222,7 @@ def render_footer(canvas, country_a, country_b, rows, mode):
     draw = ImageDraw.Draw(canvas)
     w, h = canvas.size
     if mode == "outro":
-        wins_a = sum(1 for r in rows if r["comparable"] and r["value_a"] > r["value_b"])
-        wins_b = sum(1 for r in rows if r["comparable"] and r["value_b"] > r["value_a"])
+        wins_a, wins_b = comparison_rules.score(rows)
         if wins_a == wins_b:
             summary = "DEAD HEAT -- ALL SQUARE"
         else:

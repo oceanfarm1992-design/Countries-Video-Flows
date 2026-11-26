@@ -29,7 +29,7 @@ import os
 from PIL import Image, ImageDraw
 
 import motion_kit as mk
-from fetch_country_stats import format_value
+import comparison_rules
 from pipeline_common import segment_durations
 from render_geography_map import resolve_duration
 from render_rankings_graphics import _fetch_flag_resilient
@@ -56,13 +56,9 @@ def _cameras():
 
 
 def winner(row):
-    """Same rule as the narration (generate_comparison_script._winner): comparable
-    stats only, higher wins, and figures that display identically are a tie."""
-    if not row["comparable"] or format_value(row["unit"], row["value_a"]) == format_value(row["unit"], row["value_b"]):
-        return None
-    if row["value_a"] == row["value_b"]:
-        return None
-    return "a" if row["value_a"] > row["value_b"] else "b"
+    """The shared rule (comparison_rules.winner), same as the narration: comparable stats only,
+    higher wins unless lower is better, and figures that display identically are a tie."""
+    return comparison_rules.winner(row)
 
 
 def _flag(path, width):
@@ -126,7 +122,9 @@ def _bar_card(frame, t, p, row, flags):
     dx = int(700 * (1 - k))
     box = (CARD[0] + dx, CARD[1], CARD[2] + dx, CARD[3])
     mk.shadowed_panel(frame, box)
-    mk.draw_text(frame, ((box[0] + box[2]) / 2, box[1] + 50), row["label"].upper(), mk.font(40, 800),
+    label = row["label"].upper()
+    mk.draw_text(frame, ((box[0] + box[2]) / 2, box[1] + 50), label,
+                 mk.fit_font(label, 40, 24, box[2] - box[0] - 60, 800),
                  mk.TEXT + (255,), anchor="mm")
     c = mk.ease_out(mk.phase(t, 0.4, 1.4))
     top = max(row["value_a"], row["value_b"]) or 1
@@ -145,8 +143,8 @@ def _bar_card(frame, t, p, row, flags):
             lit = win == key and glow > 0
             fill = tuple(min(255, int(v * (1 + 0.25 * glow))) for v in col) if lit else col
             d.rounded_rectangle((x0, y + 8, bar_end, y + 52), 12, fill=fill + (255,))
-            value = format_value(row["unit"], row[f"value_{key}"] * c) if c < 1 else \
-                format_value(row["unit"], row[f"value_{key}"])
+            value = comparison_rules.shown(row, row[f"value_{key}"] * c) if c < 1 else \
+                comparison_rules.shown(row, row[f"value_{key}"])
             vf = mk.font(34, 800)
             tw = mk.text_w(value, vf)
             inside = bar_end + 14 + tw > x1 - 6   # no room after the bar: write it inside, right-aligned

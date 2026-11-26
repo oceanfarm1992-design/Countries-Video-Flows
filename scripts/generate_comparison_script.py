@@ -45,10 +45,15 @@ import os
 import textwrap
 from datetime import date
 
+import comparison_rules
+import save_history_snapshot as hist
+import stats_catalog
 from captions_common import write_platform_captions
 from daily_variation import day_number_for, series_day
 from fact_check import verify_narration
 from fetch_country_stats import COMPARABLE_METRICS, INDICATORS, format_value, get_stats
+
+CORE_CODES = {code for _, code, _, _ in INDICATORS}   # never repeated as a catalogue row
 
 OPENAI_AVAILABLE = False
 try:
@@ -65,7 +70,7 @@ EPOCH = date(2026, 7, 23)  # same pipeline epoch as daily_variation.py
 # are available for a pair -- economic/income/education first (what the user
 # asked this series to lead with), population and life expectancy fill out
 # "and more".
-ROW_PRIORITY = ["gdp_per_capita", "income", "literacy", "population", "life_expectancy"]
+ROW_PRIORITY = ["gdp_per_capita", "life_expectancy", "income", "literacy", "population"]
 MAX_ROWS = 4
 MIN_ROWS = 3
 
@@ -180,10 +185,12 @@ def balanced(stats_a, stats_b):
     return False
 
 
-def build_rows(stats_a, stats_b):
-    """Rows both countries have a value for, in ROW_PRIORITY order, capped at
-    MAX_ROWS. Returns [{"key","label","unit","value_a","value_b","year_a",
-    "year_b","comparable"}]."""
+CORE_ROWS = 2          # GDP per person and life expectancy lead; the rest rotate through the catalogue
+CATALOG_ROWS = 2
+CATALOG_MAX_AGE = 6    # a catalogue figure older than this many years is not compared
+
+
+def _core_rows(stats_a, stats_b):
     rows = []
     for key in ROW_PRIORITY:
         if key in stats_a and key in stats_b:
@@ -200,23 +207,61 @@ def build_rows(stats_a, stats_b):
                 "year_b": b["year"],
                 "comparable": key in COMPARABLE_METRICS,
             })
-        if len(rows) >= MAX_ROWS:
+    return rows
+
+
+def catalog_rows(iso_a, iso_b, seed, limit=CATALOG_ROWS, this_year=None):
+    """Up to `limit` rows from the 30-category catalogue that both countries report recently
+    and within MAX_YEAR_GAP of each other, from different categories, rotated by `seed`.
+    Only statistics with a clear better direction (up or down) -- so every row has a fair winner."""
+    this_year = this_year or date.today().year
+    stats = sorted((s for s in stats_catalog.load() if s["dir"] in ("up", "down")
+                    and s["code"] not in CORE_CODES), key=lambda s: s["id"])
+    if not stats or not (iso_a and iso_b):
+        return []
+    start = seed % len(stats)
+    rows, cats = [], set()
+    for s in stats[start:] + stats[:start]:
+        if s["cat"] in cats:
+            continue
+        saved = hist.load(s["code"])
+        pa, pb = saved.get(iso_a), saved.get(iso_b)
+        if not (pa and pb):
+            continue
+        (ya, va), (yb, vb) = max(pa), max(pb)
+        if abs(ya - yb) > MAX_YEAR_GAP or min(ya, yb) < this_year - CATALOG_MAX_AGE:
+            continue
+        rows.append({"key": f"cat_{s['id']}", "label": s["label"], "unit": s["unit"],
+                     "value_a": va, "value_b": vb, "year_a": ya, "year_b": yb,
+                     "comparable": True, "lower_better": s["dir"] == "down", "catalog": True})
+        cats.add(s["cat"])
+        if len(rows) >= limit:
             break
     return rows
 
 
+def build_rows(stats_a, stats_b, iso_a=None, iso_b=None, seed=0):
+    """Two core rows (ROW_PRIORITY order), then two catalogue rows that change with every
+    pair, topped up from the core list if the catalogue has too few -- capped at MAX_ROWS.
+    Returns [{"key","label","unit","value_a","value_b","year_a","year_b","comparable",
+    "lower_better"?, "catalog"?}]."""
+    core = _core_rows(stats_a, stats_b)
+    extra = catalog_rows(iso_a, iso_b, seed)
+    rows = core[:CORE_ROWS] + extra
+    rows += core[CORE_ROWS:][:max(0, MAX_ROWS - len(rows))]
+    return rows[:MAX_ROWS]
+
+
 def _winner(row):
-    """Higher wins -- but values that DISPLAY the same (82.04 vs 82.01 -> "82.0 yrs")
-    are a tie: a winner between identical-looking figures looks invented on screen."""
-    if not row["comparable"]:
-        return None
-    if format_value(row["unit"], row["value_a"]) == format_value(row["unit"], row["value_b"]):
-        return None
-    if row["value_a"] > row["value_b"]:
-        return "a"
-    if row["value_b"] > row["value_a"]:
-        return "b"
-    return None
+    """The shared rule (comparison_rules.winner): higher wins unless lower is better, and
+    identical-looking figures are a tie."""
+    return comparison_rules.winner(row)
+
+
+def pair_seed(iso_a, iso_b, day_number):
+    """Which catalogue statistics a pair gets: stable for the pair and day, different across them."""
+    key = f"{min(iso_a, iso_b)}:{max(iso_a, iso_b)}:{day_number}"
+    return int(hashlib.sha256(key.encode()).hexdigest()[:8], 16)
 
 
 # ---------------------------------------------------------------------------
@@ -235,8 +280,8 @@ def _fallback_script(name_a, name_b, rows):
         "visual": "",
     }]
     for row in rows:
-        va = format_value(row["unit"], row["value_a"])
-        vb = format_value(row["unit"], row["value_b"])
+        va = comparison_rules.shown(row, row["value_a"])
+        vb = comparison_rules.shown(row, row["value_b"])
         winner = _winner(row)
         line = f"{row['label']}: {name_a} {va}, {name_b} {vb}"
         if winner == "a":
@@ -262,8 +307,9 @@ def reference_lines(name_a, name_b, rows):
     """Display-formatted rows, identical to what GPT is given, so the fact-check
     compares like with like (raw floats made it flag ordinary rounding)."""
     return [
-        f"{r['label']}: {name_a}={format_value(r['unit'], r['value_a'])} "
-        f"({r['year_a']}), {name_b}={format_value(r['unit'], r['value_b'])} ({r['year_b']})"
+        f"{r['label']}{' [lower is better]' if r.get('lower_better') else ''}: "
+        f"{name_a}={comparison_rules.shown(r, r['value_a'])} "
+        f"({r['year_a']}), {name_b}={comparison_rules.shown(r, r['value_b'])} ({r['year_b']})"
         for r in rows
     ]
 
@@ -402,7 +448,8 @@ def main():
         name_a, name_b = country_a["name"], country_b["name"]
         print(f"[generate_comparison_script] fetching stats for {name_a} and {name_b} ...")
         stats_a, stats_b = get_stats(country_a["iso2"]), get_stats(country_b["iso2"])
-        rows = build_rows(stats_a, stats_b)
+        rows = build_rows(stats_a, stats_b, country_a["iso2"], country_b["iso2"],
+                          pair_seed(country_a["iso2"], country_b["iso2"], day_number))
         if len(rows) < MIN_ROWS:
             raise SystemExit(
                 f"Only {len(rows)} comparable metric(s) available for {name_a} vs {name_b} "
@@ -446,7 +493,8 @@ def main():
                 print(f"[generate_comparison_script] {name_a} vs {name_b}: wealth too far apart "
                       f"or unknown -- skipping")
                 continue
-            candidate_rows = build_rows(stats_a, stats_b)
+            candidate_rows = build_rows(stats_a, stats_b, country_a["iso2"], country_b["iso2"],
+                                        pair_seed(country_a["iso2"], country_b["iso2"], day_number))
             if len(candidate_rows) >= MIN_ROWS:
                 rows = candidate_rows
                 if attempt > 1:
@@ -530,15 +578,15 @@ def main():
         "name": f"{name_a} vs {name_b}",
         "specialty": f"{name_a} and {name_b}, compared side by side",
         "facts": [
-            f"{r['label']}: {name_a} {format_value(r['unit'], r['value_a'])} vs "
-            f"{name_b} {format_value(r['unit'], r['value_b'])}"
+            f"{r['label']}: {name_a} {comparison_rules.shown(r, r['value_a'])} vs "
+            f"{name_b} {comparison_rules.shown(r, r['value_b'])}"
             for r in rows
         ],
     }
     # the proof: every figure from the video, with its year and World Bank indicator
     codes = {key: code for key, code, _label, _unit in INDICATORS}
-    lines = [f"{r['label']}: {name_a} {format_value(r['unit'], r['value_a'])} ({r['year_a']}) vs "
-             f"{name_b} {format_value(r['unit'], r['value_b'])} ({r['year_b']})"
+    lines = [f"{r['label']}: {name_a} {comparison_rules.shown(r, r['value_a'])} ({r['year_a']}) vs "
+             f"{name_b} {comparison_rules.shown(r, r['value_b'])} ({r['year_b']})"
              + (f" — indicator {codes[r['key']]}" if r.get("key") in codes else "") for r in rows]
     sources = {"lines": lines, "credit": "Source: World Bank Open Data (latest year per country).",
                "link": "https://data.worldbank.org/indicator"}
