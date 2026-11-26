@@ -139,6 +139,17 @@ def world_candidates(metrics, day, skip=()):
     return [m for m in order if m["id"] not in skip] or order
 
 
+def scene_for(metric):
+    """What the AI illustration shows: the metric's own scene, the hand-written one, or the
+    catalogue's (registry entries added from the catalogue carry its indicator code)."""
+    if metric.get("scene"):
+        return metric["scene"]
+    if metric["id"] in WORLD_SCENES:
+        return WORLD_SCENES[metric["id"]]
+    by_code = {s["code"]: s.get("scene") for s in stats_catalog.load()}
+    return by_code.get(metric.get("wb_indicator")) or "a globe"
+
+
 def world_metrics(metrics_cfg):
     """The rankings registry plus the 30-category catalogue (indicators not already covered)."""
     live = {m.get("wb_indicator") for m in metrics_cfg["metrics"]}
@@ -392,7 +403,7 @@ def build_world(out, today=None, metric_id=None, pattern=None):
             allowed += [f for f in timefmt.WORLD_FORMATS if not (f in SPREAD_FORMATS and lopsided(timed))]
         chosen = _choose("world", allowed, pattern, today)
         fmt, theme, header = chart_patterns.parts(chosen)
-        art = _art(metric.get("scene") or WORLD_SCENES.get(metric["id"], "a globe"), out)
+        art = _art(scene_for(metric), out)
         rows, unit = rank_rows(metric, ranked, cfg["countries"])
         if fmt in timefmt.WORLD_FORMATS:
             credit, caps = world_time_captions(metric, timed, cfg, bool(art))

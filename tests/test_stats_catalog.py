@@ -79,3 +79,18 @@ def test_new_units_read_naturally():
     assert frs.format_value("wgi", 1.8432) == "+1.84"
     assert frs.format_value("tonnes_big", 7_400_000) == "7.4M tonnes"
     assert frs.format_value("kwh", 12345.6) == "12,346 kWh"
+
+
+def test_catalogue_countdowns_use_the_compact_rows_and_read_their_units():
+    import generate_rankings_script as g
+    from spoken_text import to_spoken
+    metric = {"id": "cat_doctors", "label": "Doctors per 1,000 people", "display_label": "Most Doctors per Person",
+              "unit": "per_1000", "compact_phrasing": True}
+    ranked = [{"rank": 2, "country_name": "Monaco", "iso2": "MC", "value": 8.6, "tied": False},
+              {"rank": 1, "country_name": "Cuba", "iso2": "CU", "value": 9.5, "tied": False}]
+    _, narration, _ = g._fallback_script(metric, ranked)
+    assert "Number 1: Cuba, at 9.5 per 1,000." in narration and "with a Doctors" not in narration
+    assert "by doctors per 1,000 people" in narration
+    assert to_spoken("at 518 per 100k births") == "at 518 per 100,000 births"
+    assert to_spoken("at 14,655 kWh") == "at 14,655 kilowatt hours"
+    assert to_spoken("a score of +1.84") == "a score of 1.84"

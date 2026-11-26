@@ -19,6 +19,7 @@ SCALES = r"(?:thousand|million|billion|trillion)"
 
 # Display formats (from format_value) that would otherwise be read letter by letter.
 UNITS = [
+    (r"\bper 100k births\b", "per 100,000 births"),   # maternal deaths: births, not people
     (r"\bper 100k\b", "per 100,000 people"),   # before the generic k rule below
     (r"(\d)\s?T\b", r"\1 trillion"),
     (r"(\d)\s?(?:B|bn)\b", r"\1 billion"),
@@ -38,6 +39,12 @@ UNITS = [
     (r"(\d)\s?°F\b", r"\1 degrees Fahrenheit"),
     (r"(\d)\s?°", r"\1 degrees"),
     (r"‰", " per thousand"),
+    # units added with the statistics catalogue (fetch_rankings_stats._catalog_unit)
+    (r"(\d)\s?kWh\b", r"\1 kilowatt hours"),
+    (r"(\d)\s?kg oil eq\.", r"\1 kilograms of oil equivalent"),
+    (r"(\d)\s?kg/ha\b", r"\1 kilograms per hectare"),
+    (r"(\d)\s?m³", r"\1 cubic metres"),
+    (r"(?<![\w.])\+(\d)", r"\1"),          # "+1.84" (a governance score): the sign is not spoken
 ]
 
 CURRENCIES = {"$": ("dollar", "dollars"), "€": ("euro", "euros"),

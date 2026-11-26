@@ -154,7 +154,10 @@ TIED_RANK_PHRASES = [
 
 def _fallback_script(metric, ranked, max_words=None):
     """Template narration; switches to compact row phrasing if the full one would
-    exceed max_words."""
+    exceed max_words. Catalogue statistics (compact_phrasing) always use the compact rows:
+    their labels ("Doctors per 1,000 people") don't fit "a ___ of 9.5"."""
+    if metric.get("compact_phrasing"):
+        return _template_script(metric, ranked, COMPACT_RANK_PHRASES, COMPACT_TIED_RANK_PHRASES)
     hook, narration, segments = _template_script(metric, ranked, RANK_PHRASES, TIED_RANK_PHRASES)
     for short_close in (False, True):  # compact rows, then also a bare call-to-action
         if not max_words or len(narration.split()) <= max_words:

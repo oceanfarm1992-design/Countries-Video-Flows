@@ -79,7 +79,7 @@ def test_a_failed_prediction_falls_back(tmp_path):
 def test_every_statistic_has_a_scene_and_the_rotation_covers_them_all():
     import fetch_rankings_stats as frs
     metrics = frs.load_metrics()["metrics"]
-    assert {m["id"] for m in metrics} <= set(cp.WORLD_SCENES)
+    assert all(cp.scene_for(m) != "a globe" for m in metrics), [m["id"] for m in metrics if cp.scene_for(m) == "a globe"]
     firsts = {cp.world_candidates(metrics, d)[0]["id"] for d in range(len(metrics))}
     assert len(firsts) == len(metrics)
     assert cp.world_candidates(metrics, 0, skip={metrics[0]["id"]})[0]["id"] != metrics[0]["id"]

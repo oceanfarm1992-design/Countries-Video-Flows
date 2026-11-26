@@ -365,7 +365,7 @@
    "cat": "Health",
    "label": "Maternal deaths per 100,000 births",
    "title": "Highest Maternal Mortality",
-   "unit": "per_100k",
+   "unit": "per_100k_births",
    "dir": "down",
    "scene": "a pregnant woman with a nurse",
    "countries": 192,

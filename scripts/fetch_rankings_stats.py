@@ -390,6 +390,8 @@ def _catalog_unit(unit, value):
     """Units added with the 30-category statistics catalogue (config/stats_catalog.json)."""
     if unit == "per_1000":
         return f"{value:.1f} per 1,000"
+    if unit == "per_100k_births":
+        return f"{value:,.0f} per 100k births"
     if unit == "per_100":
         return f"{value:.0f} per 100"
     if unit in ("index", "ratio"):

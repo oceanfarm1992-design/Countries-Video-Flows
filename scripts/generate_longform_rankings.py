@@ -227,8 +227,9 @@ def _fallback_script(metric, rows, source_label, as_of):
     for i, r in enumerate(reversed(rows)):
         rank_txt = f"{r['rank']}, tied," if r["tied"] else str(r["rank"])
         year_note = f", based on its {r['year']} figure" if r["year"] != usual_year else ""
-        parts = [f"{openers[i % len(openers)].format(rank=rank_txt)} is {r['country']}, "
-                 f"with a {label} of {r['value']}{year_note}."]
+        figure = (f"at {r['value']}" if metric.get("compact_phrasing")   # catalogue labels don't fit "a ___ of"
+                  else f"with a {label} of {r['value']}")
+        parts = [f"{openers[i % len(openers)].format(rank=rank_txt)} is {r['country']}, {figure}{year_note}."]
         # the neighbour the intro promises ("how far it sits from its neighbours")
         below = next((by_rank[k] for k in range(r["rank"] + 1, n + 1) if k in by_rank), None)
         if below and not r["tied"] and below["value"] != r["value"]:
