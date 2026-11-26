@@ -221,7 +221,7 @@
       "source_label": "World Bank",
       "compact_phrasing": true,
       "catalog_batch": true,
-      "countdown_phrase": "most unequal countries by income",
+      "countdown_phrase": "most unequal countries",
       "tone": "serious",
       "note": "inequality is measured with the Gini index, where 0 means everyone earns the same and 100 means one person earns everything, and only countries with a recent household survey are counted"
     }

@@ -65,7 +65,7 @@ BATCHES = {
             "researchers": "the figure is researchers for every million people",
         },
         "negative": {
-            "gini": ("most unequal countries by income",
+            "gini": ("most unequal countries",
                      "inequality is measured with the Gini index, where 0 means everyone earns the same and "
                      "100 means one person earns everything, and only countries with a recent household "
                      "survey are counted"),
