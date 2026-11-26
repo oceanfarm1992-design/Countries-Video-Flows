@@ -1,0 +1,14 @@
+{
+  "_comment": "Video bounds for the weekly Country Report Card Short (scripts/report_card.py). Eight graded subjects at ~2.25 words/s run about 60-70 s; max_seconds is a safety cap, like the rankings series.",
+  "video": {
+    "width": 1080,
+    "height": 1920,
+    "words_per_second": 2.25,
+    "min_words": 100,
+    "max_words": 170,
+    "min_seconds": 35,
+    "max_seconds": 95,
+    "cta_text": "What grade would YOUR country get? Comment below!",
+    "font_hint": "DejaVuSans (preinstalled on GitHub Ubuntu runners)"
+  }
+}

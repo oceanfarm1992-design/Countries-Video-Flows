@@ -44,6 +44,12 @@ JOBS = {
     "india_race": ("india-bar-race.yml", 3, (13, 0), (19, 30),
                    lambda tag, d: tag.startswith(f"race-india-{d}-"),
                    {"dry_run": "false", "force_run": "false"}, True),
+    "report_card": ("weekly-report-card.yml", 5, (14, 0), (19, 30),
+                    lambda tag, d: tag.startswith(f"report-{d}-"),
+                    {"dry_run": "false", "force_run": "false"}, False),
+    "india_report": ("india-report-card.yml", 5, (12, 30), (19, 30),
+                     lambda tag, d: tag.startswith(f"report-india-{d}-"),
+                     {"dry_run": "false", "force_run": "false"}, True),
 }
 
 

@@ -185,6 +185,32 @@ SERIES_COPY = {
             "Did your country make the cut? Tell us below! 👇",
         ],
     },
+    "report_card": {
+        "yt_emoji": "📝",
+        "tt_suffix": "📝",
+        "subscribe_lines": [
+            "Subscribe: a new country gets its report card every week! 🌏",
+            "Follow to see which country we grade next. 🌏",
+            "Real grades from real data, every week — subscribe. 🌏",
+        ],
+        "fb_questions": [
+            "Do you agree with these grades? Tell us below! 👇",
+            "Which country should we grade next? Comment below! 👇",
+            "What grade would your country get? Let us know! 👇",
+        ],
+    },
+    "india_report": {
+        "yt_emoji": "📝",
+        "tt_suffix": "🇮🇳📝",
+        "subscribe_lines": [
+            "Subscribe for India's progress in real numbers. 🇮🇳",
+            "Follow for India's story, told with real data. 🇮🇳",
+        ],
+        "fb_questions": [
+            "Which subject surprised you most? Tell us below! 👇",
+            "What should India's next report card include? Comment below! 👇",
+        ],
+    },
     # Worst-of countdowns (most corrupt, highest murder rates, ...): no trophy and no
     # "make the cut" -- these are hard facts about real people's lives.
     "worst": {
@@ -219,7 +245,7 @@ def _tiktok_seo_tags(config, seed_int, data_series=False):
     return f"{required} {chosen}"
 
 
-DATA_SERIES = {"rankings", "worst", "comparison", "india_rising"}
+DATA_SERIES = {"rankings", "worst", "comparison", "india_rising", "report_card", "india_report"}
 
 
 def _dedupe_tags(text: str) -> str:

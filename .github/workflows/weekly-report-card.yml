@@ -1,0 +1,263 @@
+name: weekly-report-card
+
+# Country Report Card (scripts/report_card.py + scripts/render_report_card.py): every Saturday
+# from 14:00 UTC (18:00 Dubai) one country is graded A to F on eight subjects -- each grade its
+# real standing among every country with recent World Bank data. Least recently graded country
+# first; only countries whose real overall grade is C or better (always positive, never a
+# pile-on). Template narration, no AI writing: every number is read straight from the data.
+# Tagged report-YYYYMMDD-...; the India edition has its own workflow (india-report-card.yml).
+on:
+  schedule:
+    - cron: "41 * * * 6"
+    - cron: "11 * * * 6"   # second tick: GitHub drops many scheduled runs
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: "Skip the day/hour gate and run now"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Dry run: build the full video but do NOT create a release or post anywhere"
+        type: boolean
+        default: true
+      country:
+        description: "Force a country (ISO2 code, e.g. JP; blank = least recently graded)"
+        type: string
+        default: ""
+
+permissions:
+  actions: write    # post_gate checks for other video workflows mid-build; sweep_due.py starts overdue posts
+  contents: write   # the history log and the release asset
+
+concurrency:
+  group: weekly-report-card
+  cancel-in-progress: false
+
+env:
+  TARGET_HOUR_UTC: "14"
+
+jobs:
+  build_and_post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Start any overdue post whose schedule GitHub dropped
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INDIA_ENABLED: ${{ vars.INDIA_ENABLED }}
+        run: python3 scripts/sweep_due.py
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Gate (Saturdays, once a week, spaced from other posts)
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FORCE_RUN: ${{ inputs.force_run }}
+        run: |
+          python - <<'EOF'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, "scripts")
+          from post_gate import spacing_block
+          now = datetime.now(timezone.utc)
+          force = os.environ.get("FORCE_RUN", "").lower() == "true"
+          skip, reason = False, "force_run=true" if force else "due"
+          if not force:
+              try:
+                  out = subprocess.run(["gh", "release", "list", "--limit", "100", "--json", "tagName"],
+                                       check=True, capture_output=True, text=True).stdout
+                  posted = any(r["tagName"].startswith(f"report-{now:%Y%m%d}-") for r in json.loads(out))
+              except Exception as exc:
+                  skip, reason, posted = True, f"could not read releases ({type(exc).__name__})", True
+              if not skip and now.weekday() != 5:
+                  skip, reason = True, "the report card posts on Saturdays"
+              elif not skip and posted:
+                  skip, reason = True, "this week's report card is already posted"
+              elif not skip and now.hour < int(os.environ["TARGET_HOUR_UTC"]):
+                  skip, reason = True, f"too early (now {now:%H:%M} UTC)"
+              elif not skip:
+                  wait = spacing_block(now)
+                  if wait:
+                      skip, reason = True, wait
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"skip={'true' if skip else 'false'}\n")
+          print(f"[gate] {'SKIP: ' if skip else 'PROCEED: '}{reason}")
+          EOF
+
+      - name: Install system deps (ffmpeg, fonts, espeak fallback)
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core espeak-ng
+
+      - name: Install python deps
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          pip install torch==2.8.0+cpu torchaudio==2.8.0+cpu --index-url https://download.pytorch.org/whl/cpu
+          pip install -r requirements.txt
+
+      - name: Grade this week's country (World Bank data, saved weekly in config/wb_history)
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          COUNTRY: ${{ inputs.country }}
+        run: python scripts/report_card.py --edition world --config config/countries.json ${COUNTRY:+--country "$COUNTRY"}
+
+      - name: Install the voice engine (own voice)
+        if: steps.gate.outputs.skip == 'false'
+        continue-on-error: true
+        uses: oceanfarm1992-design/styletts2-voice-clone@7fde0e580c60475dbb55e5e7003f743892c3ce17
+        with:
+          engines: styletts2 rvc
+          python-version: "3.11"
+
+      - name: Generate TTS voiceover
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          VOICE_REPO_PAT: ${{ secrets.VOICE_REPO_PAT }}
+          VOICE_STYLE: default
+          VOICE_RVC: "off"
+        run: python scripts/generate_tts.py --config config/countries.json
+
+      - name: Generate captions
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+        run: python scripts/generate_captions.py --config config/countries.json
+
+      - name: Check the voice says every amount right
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          VOICE_REPO_PAT: ${{ secrets.VOICE_REPO_PAT }}
+          VOICE_STYLE: default
+          VOICE_RVC: "off"
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+        run: |
+          for take in 2 3; do
+            python scripts/check_spoken_numbers.py && exit 0
+            echo "::warning::the voice misspoke an amount -- recording take $take"
+            python scripts/generate_tts.py --config config/countries.json
+            python scripts/generate_captions.py --config config/countries.json
+          done
+          python scripts/check_spoken_numbers.py || echo "::warning::an amount is still misspoken after 3 takes"
+
+      - name: Render the report card
+        if: steps.gate.outputs.skip == 'false'
+        run: python scripts/render_report_card.py --video-config config/report_card_video.json
+
+      - name: Generate background music
+        if: steps.gate.outputs.skip == 'false'
+        run: python scripts/generate_music.py
+
+      - name: Assemble video
+        if: steps.gate.outputs.skip == 'false'
+        run: python scripts/assemble_video.py --config config/report_card_video.json --sfx build/sfx.wav --no-hook
+
+      - name: Finishing pass
+        if: steps.gate.outputs.skip == 'false'
+        run: python scripts/finish_video.py --video build/final.mp4
+
+      - name: Quality check
+        if: steps.gate.outputs.skip == 'false'
+        run: python scripts/qa_video.py --video build/final.mp4
+
+      - name: AI editor review
+        if: steps.gate.outputs.skip == 'false'
+        continue-on-error: true
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+        run: python scripts/vision_check.py --video build/final.mp4 --script build/script.json --out build/vision_review.json
+
+      # ---- publish ----
+      - name: Publish video as release asset
+        id: publish_asset
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="report-$(date -u +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" build/final.mp4 --title "$TAG" --notes "Weekly Country Report Card" --latest=false
+          echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/final.mp4" >> "$GITHUB_OUTPUT"
+
+      - name: Post to Facebook + TikTok (Buffer)
+        id: post_buffer
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        continue-on-error: true
+        env:
+          BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          BUFFER_ORG_ID: ${{ secrets.BUFFER_ORG_ID }}
+          BUFFER_FACEBOOK_CHANNEL_ID: ${{ secrets.BUFFER_FACEBOOK_CHANNEL_ID }}
+          BUFFER_TIKTOK_CHANNEL_ID: ${{ secrets.BUFFER_TIKTOK_CHANNEL_ID }}
+        run: |
+          python scripts/post_buffer.py \
+            --video-url "${{ steps.publish_asset.outputs.video_url }}" \
+            --script build/script.json \
+            --caption-facebook build/caption_meta.txt \
+            --caption-tiktok build/caption_tiktok.txt \
+            --title-file build/yt_title.txt
+
+      - name: Post to YouTube (Direct API)
+        id: post_youtube
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        continue-on-error: true
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          python scripts/post_youtube.py \
+            --video build/final.mp4 \
+            --title-file build/yt_title.txt \
+            --desc-file build/caption_youtube.txt \
+            --config config/countries.json
+
+      - name: Upload dry-run artifacts
+        if: always() && steps.gate.outputs.skip == 'false' && github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-report-card
+          path: |
+            build/final.mp4
+            build/script.json
+            build/*.txt
+            build/vision_review.json
+          if-no-files-found: warn
+          retention-days: 3
+
+      # ---- log: column 3 is the graded country, so the next card picks someone else ----
+      - name: Append run to history log
+        if: always() && steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        run: |
+          ISO=$(python -c "import json;print(json.load(open('build/script.json'))['report_card']['iso2'])" 2>/dev/null || echo unknown)
+          GRADE=$(python -c "import json;print(json.load(open('build/script.json'))['report_card']['overall'])" 2>/dev/null || echo "")
+          LINE="$(date -u +%Y-%m-%dT%H:%M:%SZ),world,${ISO},${GRADE},${{ steps.post_buffer.outcome }},${{ steps.post_youtube.outcome }}"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            echo "$LINE" >> logs/history_report_card.csv
+            git add logs/history_report_card.csv
+            git commit -q -m "log: report card $(date -u +%Y-%m-%dT%H:%M:%SZ) (${ISO})"
+            git push -q origin HEAD:main && break || sleep $((i * 5))
+          done
+
+      - name: Fail the run if any platform post failed
+        if: always() && steps.gate.outputs.skip == 'false' && (steps.post_buffer.outcome == 'failure' || steps.post_youtube.outcome == 'failure')
+        run: |
+          echo "::error::Posting failed -- Facebook/TikTok (Buffer): ${{ steps.post_buffer.outcome }}, YouTube: ${{ steps.post_youtube.outcome }}"
+          exit 1
