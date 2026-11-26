@@ -96,8 +96,14 @@ def test_india_card_keeps_only_subjects_where_india_really_climbed(monkeypatch):
     segs = rc.india_script(rows, 2005)
     jobs = segs[2]["text"]
     # the figure fell (good news): never "unemployment is 20.5%, up from 80.5%"
-    assert "unemployment went from 80.5% in 2005 to 20.5% today." in jobs and "%, up from" not in jobs
-    assert "India moved from 82nd to 22nd in the world. Up from grade F to grade B." in jobs
+    assert "unemployment went from 80.5% to 20.5%, 82nd to 22nd in the world." in jobs and "%, up from" not in jobs
+    assert jobs.endswith("Up from grade F to grade B.")
+
+
+def test_a_shared_unit_is_said_once():
+    births = _stat("maternal_mort", "M", "per_100k_births", "down")
+    assert rc._then_and_now(births, 277.0, 80.0) == "277 to 80 per 100,000 births"
+    assert rc._then_and_now(_stat("e", "E"), 68.8, 99.9) == "68.8% to 99.9%"
 
 
 def test_report_cards_post_on_saturdays_and_count_for_the_right_channel():
