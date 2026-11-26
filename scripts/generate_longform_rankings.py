@@ -111,6 +111,9 @@ def pick_metric(metrics_cfg, countries, forced=None):
 def _change_text(unit, start, end):
     (y0, v0), (y1, v1) = start, end
     when = "over the past decade" if y1 - y0 == TREND_YEARS else f"since {y0}"
+    if unit == "wgi":  # a score around zero: a percentage change would be meaningless
+        delta = v1 - v0
+        return f"{'up' if delta > 0 else 'down'} {abs(delta):.2f} points {when}"
     if unit in POINT_UNITS:
         delta = v1 - v0
         word = "points" if unit == "pct" else "years"

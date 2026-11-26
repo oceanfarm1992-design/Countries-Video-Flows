@@ -45,6 +45,10 @@ on:
         description: "Force a country index, 0-based into config/countries.json (blank = auto)"
         type: string
         default: ""
+      metric_id:
+        description: "Worst-of series only: force a metric id from config/rankings_negative_metrics.json (blank = rotation)"
+        type: string
+        default: ""
 
 permissions:
   actions: write    # post_gate checks for other video workflows mid-build; catch_up.py starts a dropped one
@@ -215,6 +219,7 @@ jobs:
           AI_PROVIDER: ${{ vars.AI_PROVIDER }}
           NEWS_API_KEY: ${{ secrets.NEWS_API_KEY }}
           COUNTRY_INDEX: ${{ inputs.country_index }}
+          METRIC_ID: ${{ inputs.metric_id }}
         run: |
           SERIES="${{ steps.gate.outputs.series }}"
           MIN_WORDS="${{ steps.gate.outputs.min_words }}"
@@ -241,7 +246,7 @@ jobs:
             # worst day (every len(SERIES_CYCLE) days). Word targets come from the
             # rankings video config, like the daily rankings series.
             STEP=$(python -c "import sys; sys.path.insert(0, 'scripts'); from daily_variation import SERIES_CYCLE; print(len(SERIES_CYCLE))")
-            python scripts/generate_rankings_script.py --config config/countries.json               --video-config config/rankings_video.json               --metrics-config config/rankings_negative_metrics.json               --rotation-step "$STEP" --variant-seed "$VARIANT_SEED"
+            python scripts/generate_rankings_script.py --config config/countries.json               --video-config config/rankings_video.json               --metrics-config config/rankings_negative_metrics.json               --rotation-step "$STEP" --variant-seed "$VARIANT_SEED" ${METRIC_ID:+--metric-id "$METRIC_ID"}
           else
             echo "[generate] unknown series '$SERIES' — defaulting to country"
             python scripts/generate_country_script.py $COMMON_ARGS

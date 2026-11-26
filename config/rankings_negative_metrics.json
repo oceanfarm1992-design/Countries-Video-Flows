@@ -208,6 +208,22 @@
       "countdown_phrase": "countries where patients pay the most of their own health costs",
       "tone": "serious",
       "note": "the share of all health spending paid directly by patients"
+    },
+    {
+      "id": "cat_gini",
+      "chapter": "Quality of Life & Human Development",
+      "label": "Income inequality (Gini)",
+      "display_label": "Most Unequal Countries",
+      "unit": "index",
+      "source_type": "live",
+      "wb_indicator": "SI.POV.GINI",
+      "sort_direction": "desc",
+      "source_label": "World Bank",
+      "compact_phrasing": true,
+      "catalog_batch": true,
+      "countdown_phrase": "most unequal countries by income",
+      "tone": "serious",
+      "note": "inequality is measured with the Gini index, where 0 means everyone earns the same and 100 means one person earns everything, and only countries with a recent household survey are counted"
     }
   ]
 }

@@ -95,3 +95,21 @@ def test_catalogue_countdowns_use_the_compact_rows_and_read_their_units():
     assert to_spoken("at 518 per 100k births") == "at 518 per 100,000 births"
     assert to_spoken("at 14,655 kWh") == "at 14,655 kilowatt hours"
     assert to_spoken("a score of +1.84") == "a score of 1.84"
+
+
+def test_batch_two_scores_explain_their_scale_and_researchers_read_per_million():
+    import generate_longform_rankings as lf
+    import sync_voice_metrics as sv
+    assert frs.format_value("per_million", 18059.4) == "18,059 per million"
+    # a governance score near zero: "up 0.40 points", never "up 400%"
+    assert lf._change_text("wgi", (2015, 0.1), (2025, 0.5)) == "up 0.40 points over the past decade"
+    stats = {s["id"]: s for s in sc.load()}
+    batch = sv.BATCHES[2]
+    for sid, note in batch["positive"].items():
+        e = sv.entry(stats[sid], note=note)
+        assert e["note"] and e["compact_phrasing"], sid
+        if stats[sid]["unit"] == "wgi":
+            assert "minus 2.5" in e["note"] and "higher is better" in e["note"]
+    assert "literacy" not in batch["positive"] and "poverty" not in batch["negative"]
+    gini = sv.entry(stats["gini"], batch["negative"]["gini"])
+    assert gini["tone"] == "serious" and "Gini index" in gini["note"]

@@ -393,6 +393,8 @@ def _catalog_unit(unit, value):
         # at different ranks; trailing zeros dropped ("9.50" -> "9.5")
         shown = f"{value:.2f}".rstrip("0").rstrip(".") if value < 10 else f"{value:.1f}"
         return f"{shown} per 1,000"
+    if unit == "per_million":
+        return f"{value:,.0f} per million"
     if unit == "per_100k_births":
         return f"{value:,.0f} per 100k births"
     if unit == "per_100":

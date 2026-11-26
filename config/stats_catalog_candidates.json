@@ -1293,7 +1293,7 @@
    "cat": "Science",
    "label": "Researchers per million people",
    "title": "Most Researchers per Person",
-   "unit": "count",
+   "unit": "per_million",
    "dir": "up",
    "scene": "a lab coat and test tubes"
   },
