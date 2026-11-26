@@ -1,0 +1,195 @@
+name: india-bar-race
+
+# Once a week (Thursdays from 13:00 UTC, 18:30 IST) a bar-chart race Short on the Untold India
+# channel (scripts/bar_race_india.py): India's bar in saffron, racing the world's top 10 or nine
+# big economies year by year since 2000. No AI in it. India YouTube + India Facebook Page Reel.
+# Tagged race-india-... (post_gate counts it as an India post, the India Short gate does not
+# mistake it for the daily Short). Scheduled runs do nothing until INDIA_ENABLED is "true".
+on:
+  schedule:
+    - cron: "17 * * * 4"
+    - cron: "47 * * * 4"   # second tick: GitHub drops many scheduled runs
+  workflow_dispatch:
+    inputs:
+      force_run:
+        description: "Skip the day/hour gate and run now"
+        type: boolean
+        default: true
+      dry_run:
+        description: "Dry run: build the video but do NOT create a release or post anywhere"
+        type: boolean
+        default: true
+      race:
+        description: "Force a race id, e.g. population or electricity (blank = the one run least recently)"
+        type: string
+        default: ""
+      theme:
+        description: "Force a colour theme (blank = the one used least recently)"
+        type: choice
+        options: ["", "paper", "night", "cream", "mint", "sky", "charcoal", "sunset", "slate"]
+        default: ""
+
+permissions:
+  actions: write    # sweep_due.py starts overdue posts
+  contents: write
+
+concurrency:
+  group: india-bar-race
+  cancel-in-progress: false
+
+env:
+  TARGET_HOUR_UTC: "13"
+
+jobs:
+  build_and_post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # Safety net (scripts/sweep_due.py): GitHub drops most scheduled runs when busy. Any
+      # scheduled run of any posting workflow starts whichever post is overdue (both channels).
+      - name: Start any overdue post whose schedule GitHub dropped
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INDIA_ENABLED: ${{ vars.INDIA_ENABLED }}
+        run: python3 scripts/sweep_due.py
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Gate (Thursdays, once a week, spaced from other India posts)
+        id: gate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_RUN: ${{ inputs.force_run }}
+          ENABLED: ${{ vars.INDIA_ENABLED }}
+          IS_SCHEDULE: ${{ github.event_name == 'schedule' }}
+        run: |
+          python - <<'EOF'
+          import json, os, subprocess, sys
+          from datetime import datetime, timezone
+          sys.path.insert(0, "scripts")
+          from post_gate import spacing_block
+          now = datetime.now(timezone.utc)
+          force = os.environ.get("FORCE_RUN", "").lower() == "true" and os.environ.get("IS_SCHEDULE") != "true"
+          skip, reason = False, "ok"
+          if os.environ.get("IS_SCHEDULE") == "true" and os.environ.get("ENABLED") != "true":
+              skip, reason = True, "India channel not enabled (variable INDIA_ENABLED)"
+          elif not force:
+              try:
+                  out = subprocess.run(["gh", "release", "list", "--limit", "100", "--json", "tagName"],
+                                       check=True, capture_output=True, text=True).stdout
+                  posted = any(r["tagName"].startswith(f"race-india-{now:%Y%m%d}-") for r in json.loads(out))
+              except Exception as exc:
+                  skip, reason, posted = True, f"could not read releases ({type(exc).__name__})", True
+              if not skip and now.weekday() != 3:
+                  skip, reason = True, "the India bar-chart race posts on Thursdays"
+              elif not skip and posted:
+                  skip, reason = True, "this week's India race is already posted"
+              elif not skip and now.hour < int(os.environ["TARGET_HOUR_UTC"]):
+                  skip, reason = True, f"too early (now {now:%H:%M} UTC)"
+              elif not skip:
+                  wait = spacing_block(now, channel="india")
+                  if wait:
+                      skip, reason = True, wait
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"skip={'true' if skip else 'false'}\n")
+          print(f"[gate] {'SKIP: ' if skip else 'PROCEED: '}{reason}")
+          EOF
+
+      - name: Install system deps
+        if: steps.gate.outputs.skip == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Install python deps (no voice engines)
+        if: steps.gate.outputs.skip == 'false'
+        run: pip install $(grep -E '^(requests|numpy|openai|Pillow|num2words|google-auth|google-auth-oauthlib|google-api-python-client)==' requirements.txt)
+
+      - name: Build the race
+        if: steps.gate.outputs.skip == 'false'
+        env:
+          RACE: ${{ inputs.race }}
+          THEME: ${{ inputs.theme }}
+        run: |
+          extra=()
+          [ -n "${RACE:-}" ] && extra+=(--race "$RACE")
+          [ -n "${THEME:-}" ] && extra+=(--theme "$THEME")
+          python scripts/bar_race_india.py --out build/race "${extra[@]}"
+
+      - name: Quality check
+        if: steps.gate.outputs.skip == 'false'
+        run: python scripts/qa_video.py --video build/race/final.mp4
+
+      - name: Publish video as release asset
+        id: publish_asset
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="race-india-$(date -u +%Y%m%d-%H%M%S)"
+          gh release create "$TAG" build/race/final.mp4 --title "$TAG" --notes "India weekly bar-chart race" --latest=false
+          echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/final.mp4" >> "$GITHUB_OUTPUT"
+
+      - name: Post to YouTube (India channel)
+        id: post_youtube
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        continue-on-error: true
+        env:
+          YOUTUBE_CLIENT_ID: ${{ secrets.INDIA_YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.INDIA_YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.INDIA_YOUTUBE_REFRESH_TOKEN }}
+        run: |
+          python scripts/post_youtube.py --video build/race/final.mp4 --title-file build/race/yt_title.txt \
+            --desc-file build/race/caption_youtube.txt --tags-file build/race/yt_tags.txt \
+            --config config/india.json
+
+      - name: Post to Facebook (India page, Reel)
+        id: post_facebook
+        if: steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        continue-on-error: true
+        env:
+          FACEBOOK_PAGE_ID: ${{ secrets.INDIA_FACEBOOK_PAGE_ID }}
+          FACEBOOK_PAGE_TOKEN: ${{ secrets.INDIA_FACEBOOK_PAGE_TOKEN }}
+        run: |
+          python scripts/post_facebook.py --video-url "${{ steps.publish_asset.outputs.video_url }}" \
+            --caption-file build/race/caption_meta.txt
+
+      - name: Upload dry-run artifacts
+        if: always() && steps.gate.outputs.skip == 'false' && github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-india-bar-race
+          path: |
+            build/race/final.mp4
+            build/race/*.txt
+            build/race/race.json
+          if-no-files-found: warn
+          retention-days: 3
+
+      - name: Append run to history log
+        if: always() && steps.gate.outputs.skip == 'false' && (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+        run: |
+          LINE="$(date -u +%Y-%m-%dT%H:%M:%SZ),$(python -c "import json;d=json.load(open('build/race/race.json'));print(d['metric'])" 2>/dev/null || echo unknown),\"$(cat build/race/yt_title.txt 2>/dev/null)\",${{ steps.post_youtube.outcome }},${{ steps.post_facebook.outcome }},$(python -c "import json;print(json.load(open('build/race/race.json'))['theme'])" 2>/dev/null || echo unknown)"
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          for i in 1 2 3; do
+            git fetch -q origin main && git reset -q --hard origin/main
+            echo "$LINE" >> logs/history_race_india.csv
+            git add logs/history_race_india.csv
+            git commit -q -m "log: india bar race $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            git push -q origin HEAD:main && break || sleep $((i * 5))
+          done
+
+      - name: Fail the run if a platform post failed
+        if: always() && steps.gate.outputs.skip == 'false' && (steps.post_youtube.outcome == 'failure' || steps.post_facebook.outcome == 'failure')
+        run: |
+          echo "::error::Posting failed -- YouTube: ${{ steps.post_youtube.outcome }}, Facebook: ${{ steps.post_facebook.outcome }}"
+          exit 1

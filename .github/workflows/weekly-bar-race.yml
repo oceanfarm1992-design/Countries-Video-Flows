@@ -1,14 +1,15 @@
 name: weekly-bar-race
 
-# Once a week (Wednesdays from 14:00 UTC) a bar-chart race Short on the world channel
+# Three a week (Mondays, Wednesdays, Fridays from 14:00 UTC; the GDP race did well on Facebook)
+# a bar-chart race Short on the world channel
 # (scripts/bar_race.py): today's top 10 countries for one statistic racing year by year since
 # 2000, from the saved World Bank history, in one of the chart colour themes, with original
 # music. No AI in it. YouTube Shorts (direct API) + Facebook Reel and TikTok (Buffer).
 # It is a world video post: it keeps the 100-minute gap and the night blackout (post_gate).
 on:
   schedule:
-    - cron: "13 * * * 3"
-    - cron: "43 * * * 3"   # second tick: GitHub drops many scheduled runs
+    - cron: "13 * * * 1,3,5"
+    - cron: "43 * * * 1,3,5"   # second tick: GitHub drops many scheduled runs
   workflow_dispatch:
     inputs:
       force_run:
@@ -63,7 +64,7 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Gate (Wednesdays, once a week, spaced from other world posts)
+      - name: Gate (Mon/Wed/Fri, once a day, spaced from other world posts)
         id: gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -82,15 +83,13 @@ jobs:
               try:
                   out = subprocess.run(["gh", "release", "list", "--limit", "100", "--json", "tagName"],
                                        check=True, capture_output=True, text=True).stdout
-                  week = {(now - timedelta(days=d)).strftime("%Y%m%d") for d in range(6)}
-                  posted = any(r["tagName"].startswith("race-") and r["tagName"][5:13] in week
-                               for r in json.loads(out))
+                  posted = any(r["tagName"].startswith(f"race-{now:%Y%m%d}-") for r in json.loads(out))
               except Exception as exc:
                   skip, reason, posted = True, f"could not read releases ({type(exc).__name__})", True
-              if not skip and now.weekday() != 2:
-                  skip, reason = True, "the bar-chart race posts on Wednesdays"
+              if not skip and now.weekday() not in (0, 2, 4):
+                  skip, reason = True, "the bar-chart race posts on Mondays, Wednesdays and Fridays"
               elif not skip and posted:
-                  skip, reason = True, "this week's race is already posted"
+                  skip, reason = True, "today's race is already posted"
               elif not skip and now.hour < int(os.environ["TARGET_HOUR_UTC"]):
                   skip, reason = True, f"too early (now {now:%H:%M} UTC)"
               elif not skip:

@@ -38,9 +38,12 @@ JOBS = {
     "chart_world": ("daily-chart-post.yml", None, (12, 0), (21, 0),
                     lambda tag, d: tag.startswith(f"chart-world-{d}-"),
                     {"dry_run": "false", "channel": "auto"}, False),
-    "bar_race": ("weekly-bar-race.yml", 2, (14, 0), (19, 30),
+    "bar_race": ("weekly-bar-race.yml", (0, 2, 4), (14, 0), (19, 30),
                  lambda tag, d: tag.startswith(f"race-{d}-"),
                  {"dry_run": "false", "force_run": "false"}, False),
+    "india_race": ("india-bar-race.yml", 3, (13, 0), (19, 30),
+                   lambda tag, d: tag.startswith(f"race-india-{d}-"),
+                   {"dry_run": "false", "force_run": "false"}, True),
 }
 
 
@@ -55,7 +58,8 @@ def due_jobs(now, tags, india_enabled):
     for name, (_, weekday, start, last, posted, _, india) in JOBS.items():
         if india and not india_enabled:
             continue
-        if weekday is not None and now.weekday() != weekday:
+        days = weekday if isinstance(weekday, tuple) else (weekday,)
+        if weekday is not None and now.weekday() not in days:
             continue
         if name == "india_short" and now.weekday() == 6:
             start = (17, 0)            # Sunday: the long video goes first

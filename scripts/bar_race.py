@@ -28,6 +28,7 @@ import motion_kit as mk
 import save_history_snapshot as hist
 from captions_common import _dedupe_tags
 from chart_formats_rank import compact
+from chart_formats_time import INDIA_C
 from chart_style import LEFT, RIGHT, THEMES, canvas, fit_name, flag, font, header, on, text, theme
 
 W, H = 1080, 1920
@@ -50,15 +51,16 @@ def eligible_metrics(metrics_cfg, countries):
             and cp.bump_columns(m["wb_indicator"], countries)]
 
 
-def race_years(code, countries):
+def race_years(code, countries, only=None):
     """{year: {name: value}} for every well-covered year, each country's gaps filled with its
-    last reading (never past its own latest year), plus {name: iso2}."""
+    last reading (never past its own latest year), plus {name: iso2}. `only`: a set of iso2
+    codes to race among (the India-vs-big-economies races)."""
     saved = hist.load(code)
-    names = {c["iso2"]: c["name"] for c in countries if c.get("iso2")}
+    names = {c["iso2"]: c["name"] for c in countries if c.get("iso2") and (only is None or c["iso2"] in only)}
     series = {names[iso]: dict(pts) for iso, pts in saved.items() if iso in names}
     years = sorted({y for s in series.values() for y in s})
-    covered = [y for y in years
-               if sum(1 for s in series.values() if s.get(y) is not None) >= cp.BUMP_MIN_COUNTRIES]
+    need = cp.BUMP_MIN_COUNTRIES if only is None else max(3, len(only) - 2)
+    covered = [y for y in years if sum(1 for s in series.values() if s.get(y) is not None) >= need]
     table = {}
     for name, s in series.items():
         last, latest = None, max((y for y, v in s.items() if v is not None), default=None)
@@ -105,7 +107,7 @@ def colour_for(name, th):
     return th["series"][int(hashlib.sha256(name.encode()).hexdigest()[:6], 16) % len(th["series"])]
 
 
-def make_static(th, title, subtitle, source):
+def make_static(th, title, subtitle, source, brand=""):
     base = canvas(th, (W, H))
     header(base, th, "badge", title, subtitle, kicker="BAR CHART RACE", right_limit=RIGHT)
     f = font(28, 500)
@@ -114,10 +116,22 @@ def make_static(th, title, subtitle, source):
     for line in source:
         text(base, (LEFT, y), line, f, th["sub"])
         y += 36
+    if brand:
+        text(base, (RIGHT, H - 70 - 36), brand, font(40, 900), th["ink"], anchor="ra")
     return base
 
 
-def draw_frame(base, th, rows, year, fmt, flags, scale_max):
+def bar_colour(name, th, highlight=None):
+    """Each country keeps its colour; with a highlight, it alone is saffron and the rest fade."""
+    c = colour_for(name, th)
+    if not highlight:
+        return c
+    if name == highlight:
+        return INDIA_C
+    return tuple(int(a * 0.45 + b * 0.55) for a, b in zip(c, th["track"]))
+
+
+def draw_frame(base, th, rows, year, fmt, flags, scale_max, highlight=None):
     img = base.copy()
     d = ImageDraw.Draw(img)
     rh = (PLOT_BOTTOM - PLOT_TOP) / SHOWN
@@ -125,8 +139,10 @@ def draw_frame(base, th, rows, year, fmt, flags, scale_max):
     span = RIGHT - 190 - BAR_X0
     for name, value, pos in reversed(rows):
         y = PLOT_TOP + pos * rh + rh / 2
-        c = colour_for(name, th)
+        c = bar_colour(name, th, highlight)
         x1 = BAR_X0 + max(12, span * max(0.0, value) / scale_max)
+        if name == highlight:
+            d.rounded_rectangle((BAR_X0 - 6, y - thick / 2 - 6, x1 + 6, y + thick / 2 + 6), 18, fill=th["ink"])
         d.rounded_rectangle((BAR_X0, y - thick / 2, x1, y + thick / 2), 14, fill=c)
         fl = flags.get(name)
         if fl:
@@ -151,11 +167,12 @@ def music(out, seconds):
     return path
 
 
-def render(out, table, ranks, years, fmt, iso_of, th, title, subtitle, source, music_path=None):
+def render(out, table, ranks, years, fmt, iso_of, th, title, subtitle, source, music_path=None,
+           highlight=None, brand=""):
     """Draw every frame straight into ffmpeg. Returns the video path."""
     names = {n for y in years for n in ranks[y]}
     flags = {n: flag(iso_of.get(n), out, 70, 70, round_=True) for n in names}
-    base = make_static(th, title, subtitle, source)
+    base = make_static(th, title, subtitle, source, brand)
     span_years = len(years) - 1
     total = INTRO_SECONDS + span_years * SEC_PER_YEAR + OUTRO_SECONDS
     video = os.path.join(out, "final.mp4")
@@ -174,7 +191,7 @@ def render(out, table, ranks, years, fmt, iso_of, th, title, subtitle, source, m
         rows, year = frame_state(table, ranks, years, t)
         target = max((v for _, v, p in rows if p < SHOWN - 0.5), default=1) or 1
         scale = target if scale is None else scale + (target - scale) * 0.12   # the axis grows smoothly
-        proc.stdin.write(draw_frame(base, th, rows, year, fmt, flags, scale).convert("RGB").tobytes())
+        proc.stdin.write(draw_frame(base, th, rows, year, fmt, flags, scale, highlight).convert("RGB").tobytes())
     proc.stdin.close()
     if proc.wait() != 0:
         raise SystemExit("[bar_race] ffmpeg failed")
@@ -233,6 +250,36 @@ def raced(path=HISTORY_LOG):
         return []
 
 
+def least_used_theme(log_path):
+    """The colour theme used least recently in this log (its last column)."""
+    used = []
+    if os.path.exists(log_path):
+        with open(log_path, encoding="utf-8") as fh:
+            used = [line.rstrip().split(",")[-1] for line in fh]
+    return min(THEMES, key=lambda n: (max((i for i, u in enumerate(used) if u == n), default=-1), n))
+
+
+def produce(out, table, iso_of, fmt, th_name, title, subtitle, source, texts, meta,
+            no_music=False, highlight=None, brand=""):
+    """Render the race and write its caption files. texts: (yt_title, yt, fb, tt, tags)."""
+    years = sorted(table)
+    total = INTRO_SECONDS + (len(years) - 1) * SEC_PER_YEAR + OUTRO_SECONDS
+    track = None if no_music else music(out, total)
+    video, seconds = render(out, table, ranks_by_year(table), years, fmt, iso_of, theme(th_name), title,
+                            subtitle, source, track, highlight=highlight, brand=brand)
+    yt_title, yt, fb, tt, tags = texts
+    files = {"yt_title.txt": yt_title, "caption_youtube.txt": yt, "caption_meta.txt": fb,
+             "caption_tiktok.txt": tt, "yt_tags.txt": "\n".join(tags)}
+    for name, body in files.items():
+        with open(os.path.join(out, name), "w", encoding="utf-8") as fh:
+            fh.write(body.strip() + "\n")
+    with open(os.path.join(out, "race.json"), "w", encoding="utf-8") as fh:
+        json.dump(dict(meta, theme=th_name, years=[years[0], years[-1]], seconds=round(seconds, 1), name=title),
+                  fh, indent=2)
+    print(f"[bar_race] {meta.get('metric')} {years[0]}-{years[-1]} ({seconds:.0f}s, theme {th_name}) -> {video}")
+    return video
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--out", default="build/race")
@@ -248,29 +295,13 @@ def main():
     metric = pick_metric(metrics, (date.today() - EPOCH).days, raced())
     table, iso_of = race_years(metric["wb_indicator"], cfg["countries"])
     years = sorted(table)
-    ranks = ranks_by_year(table)
     fmt, unit = cp.short_formatter(lambda v: frs.format_value(metric["unit"], v),
                                    [v for y in years[-3:] for v in list(table[y].values())[:10]])
-    used_themes = [line.rstrip().split(",")[-1] for line in open(HISTORY_LOG, encoding="utf-8")] \
-        if os.path.exists(HISTORY_LOG) else []
-    th_name = args.theme or min(THEMES, key=lambda n: (max((i for i, u in enumerate(used_themes) if u == n), default=-1), n))
-    th = theme(th_name)
     title = cp.chart_title(metric)
     subtitle = f"The top {SHOWN} countries, {years[0]} → {years[-1]}" + (f" ({unit})" if unit else "")
     source = [f"Source: World Bank, indicator {metric['wb_indicator']}", "Every frame drawn from the data"]
-    total = INTRO_SECONDS + (len(years) - 1) * SEC_PER_YEAR + OUTRO_SECONDS
-    track = None if args.no_music else music(args.out, total)
-    video, seconds = render(args.out, table, ranks, years, fmt, iso_of, th, title, subtitle, source, track)
-    yt_title, yt, fb, tt, tags = captions(metric, years, table, cfg, unit)
-    files = {"yt_title.txt": yt_title, "caption_youtube.txt": yt, "caption_meta.txt": fb,
-             "caption_tiktok.txt": tt, "yt_tags.txt": "\n".join(tags)}
-    for name, body in files.items():
-        with open(os.path.join(args.out, name), "w", encoding="utf-8") as fh:
-            fh.write(body.strip() + "\n")
-    with open(os.path.join(args.out, "race.json"), "w", encoding="utf-8") as fh:
-        json.dump({"metric": metric["id"], "theme": th_name, "years": [years[0], years[-1]],
-                   "seconds": round(seconds, 1), "name": title}, fh, indent=2)
-    print(f"[bar_race] {metric['id']} {years[0]}-{years[-1]} ({seconds:.0f}s, theme {th_name}) -> {video}")
+    produce(args.out, table, iso_of, fmt, args.theme or least_used_theme(HISTORY_LOG), title, subtitle, source,
+            captions(metric, years, table, cfg, unit), {"metric": metric["id"]}, args.no_music)
     return 0
 
 

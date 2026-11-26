@@ -58,3 +58,23 @@ def test_recent_metrics_are_read_per_channel(tmp_path):
                    '2026-11-24T18:59:24Z,india,infant,"t",success,card/sky/badge\n', encoding="utf-8")
     assert cp.recent_metrics("india", 6, str(log)) == {"income", "infant"}
     assert cp.recent_metrics("india", 1, str(log)) == {"infant"}
+
+
+def test_world_races_mon_wed_fri_and_the_india_race_on_thursday():
+    monday = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
+    thursday = datetime(2026, 11, 26, 14, 0, tzinfo=timezone.utc)
+    assert "bar_race" in sw.due_jobs(monday, [], True)
+    assert "india_race" in sw.due_jobs(thursday, [], True) and "bar_race" not in sw.due_jobs(thursday, [], True)
+    assert "india_race" not in sw.due_jobs(thursday, ["race-india-20261126-130500"], True)
+    assert "india_short" not in sw.due_jobs(thursday, [], True)          # 14:00: the Short's time is 15:00
+    late = datetime(2026, 11, 26, 16, 0, tzinfo=timezone.utc)
+    assert "india_short" in sw.due_jobs(late, ["race-india-20261126-130500"], True)   # a race is not the Short
+
+
+def test_the_india_race_counts_as_an_india_post_for_spacing():
+    import post_gate
+    stamp = "2026-11-26T13:05:00Z"
+    releases = [{"tagName": "race-india-20261126-130500", "publishedAt": stamp},
+                {"tagName": "race-20261125-141000", "publishedAt": stamp}]
+    assert len(post_gate.channel_release_times(releases, "india")) == 1
+    assert len(post_gate.channel_release_times(releases, "world")) == 1

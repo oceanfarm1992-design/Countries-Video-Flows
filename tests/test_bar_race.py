@@ -65,3 +65,20 @@ def test_captions_carry_the_source_and_no_ai_claim(monkeypatch):
     assert "indicator NY.GDP.MKTP.CD" in yt and "https://data.worldbank.org/indicator/NY.GDP.MKTP.CD" in yt
     assert "AI" not in yt and "#barchartrace" in fb and "#creatorsearchinsights" in tt
     assert tags[0] == "bar chart race"
+
+
+def test_india_races_take_turns_least_recent_first():
+    import bar_race_india as bi
+    assert bi.pick_race([]) == bi.WORLD_RACES[0]
+    used = bi.races()[:-1]
+    assert bi.pick_race(used) == bi.races()[-1]
+    assert bi.pick_race(bi.races() + ["population"]) == bi.races()[1]
+
+
+def test_india_story_leads_with_india():
+    import bar_race_india as bi
+    table = {2000: {"India": 61, "China": 97, "US": 100}, 2024: {"India": 99, "China": 100, "US": 100}}
+    s = bi.india_story(table, 2000, 2024, peers=True, fmt=lambda v: f"{v:.0f}%")
+    assert s.startswith("India: 61% in 2000, 99% in 2024, the biggest jump")
+    world = {2000: {"US": 10, "Japan": 5, "India": 0.5, "X": 1}, 2024: {"US": 30, "India": 4, "Japan": 4.2, "X": 2}}
+    assert "India climbs from number 4 to number 3 in the world" in bi.india_story(world, 2000, 2024, peers=False)

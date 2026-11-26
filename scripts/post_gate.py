@@ -19,9 +19,11 @@ BLACKOUT_END = (21, 0)
 # "india-..." and its workflow names are listed here.
 WORLD_WORKFLOWS = {"daily-rotating-short", "daily-comparison-short", "daily-rankings-short",
                    "longform-video", "weekly-bar-race"}
-INDIA_WORKFLOWS = {"india-untold-short", "india-longform"}
+INDIA_WORKFLOWS = {"india-untold-short", "india-longform", "india-bar-race"}
 VIDEO_WORKFLOWS = WORLD_WORKFLOWS  # back-compat name
 INDIA_TAG_PREFIX = "india-"
+INDIA_RACE_PREFIX = "race-india-"   # the India bar race: an India post, not tagged india- so the
+                                    # India Short's "posted today" check does not count it
 # The daily chart image posts (chart-world-..., chart-india-...) host their picture on a
 # release too, but an image post must never hold back a video, so the gap ignores them.
 CHART_TAG_PREFIX = "chart-"
@@ -53,7 +55,7 @@ def channel_release_times(releases, channel="world"):
     return [datetime.fromisoformat(r["publishedAt"].replace("Z", "+00:00"))
             for r in releases
             if r.get("publishedAt") and not r.get("tagName", "").startswith(CHART_TAG_PREFIX)
-            and r.get("tagName", "").startswith(INDIA_TAG_PREFIX) == is_india]
+            and r.get("tagName", "").startswith((INDIA_TAG_PREFIX, INDIA_RACE_PREFIX)) == is_india]
 
 
 def spacing_block(now=None, min_gap_minutes=MIN_GAP_MINUTES, channel="world"):
