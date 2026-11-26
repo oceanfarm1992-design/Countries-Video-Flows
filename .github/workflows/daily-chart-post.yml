@@ -11,14 +11,14 @@ name: daily-chart-post
 # chart-<channel>-..., which the video gates ignore (post_gate.CHART_TAG_PREFIX).
 on:
   schedule:
-    - cron: "29 7-18 * * *"
-    - cron: "59 7-18 * * *"   # second tick: GitHub drops many scheduled runs
+    - cron: "29 * * * *"
+    - cron: "59 * * * *"   # second tick: GitHub drops many scheduled runs
   workflow_dispatch:
     inputs:
       channel:
-        description: "Which channel's chart post to build"
+        description: "Which channel's chart post to build (auto = whichever is due, as the schedule does)"
         type: choice
-        options: ["world", "india"]
+        options: ["world", "india", "auto"]
         default: "world"
       dry_run:
         description: "Dry run: build the image but do NOT post or create a release"
@@ -34,6 +34,7 @@ on:
         default: ""
 
 permissions:
+  actions: write    # sweep_due.py starts overdue posts
   contents: write
 
 concurrency:
@@ -46,6 +47,17 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+
+      # Safety net (scripts/sweep_due.py): GitHub drops most scheduled runs when busy. Any
+      # scheduled run of any posting workflow starts whichever post is overdue (both channels).
+      - name: Start any overdue post whose schedule GitHub dropped
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INDIA_ENABLED: ${{ vars.INDIA_ENABLED }}
+        run: python3 scripts/sweep_due.py
 
       - uses: actions/setup-python@v7
         with:
@@ -65,7 +77,10 @@ jobs:
           from datetime import datetime, timezone
           now = datetime.now(timezone.utc)
           due = []
-          if os.environ["IS_SCHEDULE"] != "true":
+          # Windows (UTC): India 07:30-18:00 (13:00-23:30 IST), world 12:00-21:00 (16:00-01:00 Dubai).
+          # A post GitHub's scheduler missed all day is skipped rather than sent in the night.
+          windows = {"world": ((12, 0), (21, 0)), "india": ((7, 30), (18, 0))}
+          if os.environ["IS_SCHEDULE"] != "true" and os.environ["CHANNEL"] != "auto":
               due = [os.environ["CHANNEL"]]
           else:
               try:
@@ -77,11 +92,11 @@ jobs:
                   tags = None
               if tags is not None:
                   posted = lambda ch: any(t.startswith(f"chart-{ch}-{now:%Y%m%d}-") for t in tags)
-                  if (now.hour, now.minute) >= (12, 0) and not posted("world"):
-                      due.append("world")
-                  if os.environ.get("INDIA_ENABLED") == "true" and (now.hour, now.minute) >= (7, 30) \
-                          and not posted("india"):
-                      due.append("india")
+                  for ch, (start, end) in windows.items():
+                      if ch == "india" and os.environ.get("INDIA_ENABLED") != "true":
+                          continue
+                      if start <= (now.hour, now.minute) <= end and not posted(ch):
+                          due.append(ch)
           print(f"[gate] due: {' '.join(due) or 'nothing'}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"channels={' '.join(due)}\n")
@@ -96,7 +111,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CHANNELS: ${{ steps.gate.outputs.channels }}
-          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
           METRIC: ${{ inputs.metric }}
           PATTERN: ${{ inputs.pattern }}
           REPLICATE_API_KEY: ${{ secrets.REPLICATE_API_KEY }}

@@ -109,21 +109,37 @@ def todays_ranking_video(path="logs/history_rankings.csv", today=None):
         return set()
 
 
+RECENT_WORLD, RECENT_INDIA = 20, 6   # a statistic is not posted again within this many posts
+
+
+def recent_metrics(channel, n, path=HISTORY_LOG):
+    """The statistics this channel's last n chart posts used."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            rows = [r for r in csv.reader(fh) if len(r) > 2 and r[1] == channel]
+    except OSError:
+        return set()
+    return {r[2] for r in rows[-n:]}
+
+
 def world_candidates(metrics, day, skip=()):
     n = len(metrics)
     order = [metrics[(day * WORLD_STRIDE + k) % n] for k in range(n)]
-    return [m for m in order if m["id"] not in skip]
+    return [m for m in order if m["id"] not in skip] or order
 
 
-def india_metric(day, today=None):
-    """The India Rising measure for today, never the one today's India Rising Short uses."""
+def india_metric(day, today=None, recent=()):
+    """Today's India Rising measure: never the one today's India Rising Short uses, and not one
+    posted in the last few chart posts (on 11-23/24 the old rule picked 'income' twice)."""
     n = len(rising.METRICS)
-    pick = rising.METRICS[(day + 4) % n]
     d = india_series.day_number(today)
-    if india_series.series_for(d) == "rising" and \
-            rising.pick_metric(india_series.rotation_for(d))["id"] == pick["id"]:
-        pick = rising.METRICS[(day + 5) % n]
-    return pick
+    video = rising.pick_metric(india_series.rotation_for(d))["id"] if india_series.series_for(d) == "rising" else None
+    order = [rising.METRICS[(day + 4 + k) % n] for k in range(n)]
+    for avoid in ({video} | set(recent), {video}):
+        picks = [m for m in order if m["id"] not in avoid]
+        if picks:
+            return picks[0]
+    return order[0]
 
 
 def split_unit(labels):
@@ -312,7 +328,8 @@ def build_world(out, today=None, metric_id=None, pattern=None):
     metrics_cfg = frs.load_metrics()
     day = day_number(today)
     pool = [m for m in metrics_cfg["metrics"] if m["id"] == metric_id] if metric_id else \
-        world_candidates(metrics_cfg["metrics"], day, todays_ranking_video(today=today))
+        world_candidates(metrics_cfg["metrics"], day,
+                         todays_ranking_video(today=today) | recent_metrics("world", RECENT_WORLD))
     for metric in pool[:6]:
         try:
             ranked = frs.get_ranked(metric["id"], cfg["countries"], top_n=TOP_N, metrics_cfg=metrics_cfg)
@@ -357,7 +374,8 @@ def build_world(out, today=None, metric_id=None, pattern=None):
 
 def build_india(out, today=None, metric_id=None, pattern=None):
     cfg = json.load(open("config/india.json", encoding="utf-8"))
-    metric = rising.pick_metric(0, metric_id) if metric_id else india_metric(day_number(today), today)
+    metric = rising.pick_metric(0, metric_id) if metric_id else \
+        india_metric(day_number(today), today, recent_metrics("india", RECENT_INDIA))
     data = india_data(metric)
     allowed = list(timefmt.INDIA_FORMATS) if data["peers"] else ["line", "card"]
     chosen = _choose("india", allowed, pattern, today)

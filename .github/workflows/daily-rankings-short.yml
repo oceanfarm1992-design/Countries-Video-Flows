@@ -52,6 +52,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Safety net (scripts/sweep_due.py): GitHub drops most scheduled runs when busy. Any
+      # scheduled run of any posting workflow starts whichever post is overdue (both channels).
+      - name: Start any overdue post whose schedule GitHub dropped
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          INDIA_ENABLED: ${{ vars.INDIA_ENABLED }}
+        run: python3 scripts/sweep_due.py
+
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
