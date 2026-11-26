@@ -47,6 +47,7 @@ jobs:
               for j, spelling in enumerate(dict.fromkeys([name, *spellings])):
                   path = f"out/n{len(manifest):03d}.wav"
                   line = (f"Grade {spelling}. Up from grade F to grade {spelling}." if name == "Grade A"
+                          else f"Vaccines: {spelling} vaccination went from 68% to 97%." if name == "measles"
                           else f"The place is {spelling}.")
                   synthesize(line, path, engine="styletts2", language="en", style="default",
                              voice_ref_repo="oceanfarm1992-design/voice-reference-audio", rvc="off")
