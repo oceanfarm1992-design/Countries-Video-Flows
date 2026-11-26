@@ -26,6 +26,7 @@ import chart_post as cp
 import fetch_rankings_stats as frs
 import motion_kit as mk
 import save_history_snapshot as hist
+import stats_catalog
 from captions_common import _dedupe_tags
 from chart_formats_rank import compact
 from chart_formats_time import INDIA_C
@@ -46,9 +47,13 @@ HISTORY_LOG = "logs/history_race.csv"
 
 def eligible_metrics(metrics_cfg, countries):
     """Live, higher-is-better statistics with enough saved history for a race."""
-    return [m for m in metrics_cfg["metrics"]
+    base = [m for m in metrics_cfg["metrics"]
             if m.get("source_type") == "live" and m.get("sort_direction", "desc") == "desc"
             and cp.bump_columns(m["wb_indicator"], countries)]
+    have = {m["wb_indicator"] for m in metrics_cfg["metrics"] if m.get("wb_indicator")}
+    extra = [m for m in stats_catalog.metrics(skip_codes=have)
+             if m["race_ok"] and cp.bump_columns(m["wb_indicator"], countries)]
+    return base + extra
 
 
 def race_years(code, countries, only=None):

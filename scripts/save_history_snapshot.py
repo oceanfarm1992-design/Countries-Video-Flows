@@ -40,9 +40,23 @@ INDIA_RISING = {
 }
 
 
+CATALOG = "config/stats_catalog.json"
+
+
+def catalog_sources():
+    """{code: World Bank source id or None} for the verified statistics catalogue (source 3 =
+    Worldwide Governance Indicators, which the API only answers with &source=3)."""
+    try:
+        with open(CATALOG, encoding="utf-8") as fh:
+            return {s["code"]: s.get("source") for s in json.load(fh)["stats"]}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
 def indicators():
-    """Every live indicator in the rankings configs, plus the India series' ones."""
-    codes = set(INDIA_RISING)
+    """Every live indicator in the rankings configs and the statistics catalogue, plus the
+    India series' ones."""
+    codes = set(INDIA_RISING) | set(catalog_sources())
     for path in ("config/rankings_metrics.json", "config/rankings_negative_metrics.json"):
         with open(path, encoding="utf-8") as fh:
             codes |= {m["wb_indicator"] for m in json.load(fh)["metrics"] if m.get("source_type") == "live"}
@@ -81,11 +95,11 @@ def load(code):
     return {iso2: [tuple(p) for p in pts] for iso2, pts in data.get("series", {}).items()}
 
 
-def fetch(code, keep, tries=3):
+def fetch(code, keep, tries=3, source=None):
+    url = URL.format(code=code, start=START_YEAR, end=date.today().year) + (f"&source={source}" if source else "")
     for attempt in range(tries):
         try:
-            resp = requests.get(URL.format(code=code, start=START_YEAR, end=date.today().year),
-                                headers=HEADERS, timeout=90)
+            resp = requests.get(url, headers=HEADERS, timeout=90)
             resp.raise_for_status()
             return parse(resp.json(), keep)
         except (requests.RequestException, ValueError):
@@ -100,10 +114,11 @@ def main():
     args = ap.parse_args()
     os.makedirs(HISTORY_DIR, exist_ok=True)
     keep = known_countries()
+    sources = catalog_sources()
     failed = []
     for code in ([args.only] if args.only else indicators()):
         try:
-            series = fetch(code, keep)
+            series = fetch(code, keep, source=sources.get(code))
         except (requests.RequestException, ValueError) as exc:
             print(f"[history] {code}: failed ({type(exc).__name__}) -- keeping the saved file")
             failed.append(code)

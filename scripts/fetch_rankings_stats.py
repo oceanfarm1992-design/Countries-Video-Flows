@@ -383,6 +383,37 @@ def format_value(unit, value):
         if value >= 1000:
             return f"{value / 1000:.2f}B tonnes"
         return f"{value:,.0f}M tonnes"
+    return _catalog_unit(unit, value)
+
+
+def _catalog_unit(unit, value):
+    """Units added with the 30-category statistics catalogue (config/stats_catalog.json)."""
+    if unit == "per_1000":
+        return f"{value:.1f} per 1,000"
+    if unit == "per_100":
+        return f"{value:.0f} per 100"
+    if unit in ("index", "ratio"):
+        return f"{value:.1f}"
+    if unit in ("index2", "ratio2"):
+        return f"{value:.2f}"
+    if unit == "wgi":  # Worldwide Governance Indicators: about -2.5 (worst) to +2.5 (best)
+        return f"{value:+.2f}"
+    if unit == "kwh":
+        return f"{value:,.0f} kWh"
+    if unit == "kgoe":
+        return f"{value:,.0f} kg oil eq."
+    if unit == "kg_ha":
+        return f"{value:,.0f} kg/ha"
+    if unit == "m3":
+        return f"{value:,.0f} m³"
+    if unit == "km":
+        return f"{value:,.0f} km"
+    if unit == "tonnes_big":
+        if value >= 1_000_000:
+            return f"{value / 1_000_000:.1f}M tonnes"
+        if value >= 1_000:
+            return f"{value / 1_000:.0f}K tonnes"
+        return f"{value:,.0f} tonnes"
     return str(value)
 
 

@@ -20,6 +20,7 @@ Usage:
 import argparse
 import csv
 import json
+import math
 import os
 import sys
 from datetime import date
@@ -31,6 +32,7 @@ import fetch_rankings_stats as frs
 import generate_india_rising_script as rising
 import india_series
 import save_history_snapshot as hist
+import stats_catalog
 from captions_common import _dedupe_tags
 from chart_style import Post
 from generate_rankings_script import ranking_sources, title_name
@@ -122,19 +124,49 @@ def recent_metrics(channel, n, path=HISTORY_LOG):
     return {r[2] for r in rows[-n:]}
 
 
+def _stride(n):
+    """A step coprime with n, so stepping by it visits every statistic before repeating."""
+    s = WORLD_STRIDE
+    while math.gcd(s, n) != 1:
+        s += 1
+    return s
+
+
 def world_candidates(metrics, day, skip=()):
     n = len(metrics)
-    order = [metrics[(day * WORLD_STRIDE + k) % n] for k in range(n)]
+    step = _stride(n)
+    order = [metrics[(day * step + k) % n] for k in range(n)]
     return [m for m in order if m["id"] not in skip] or order
 
 
-def india_metric(day, today=None, recent=()):
-    """Today's India Rising measure: never the one today's India Rising Short uses, and not one
+def world_metrics(metrics_cfg):
+    """The rankings registry plus the 30-category catalogue (indicators not already covered)."""
+    live = {m.get("wb_indicator") for m in metrics_cfg["metrics"]}
+    return metrics_cfg["metrics"] + stats_catalog.metrics(skip_codes=live)
+
+
+def india_pool():
+    """The India Rising measures plus catalogue statistics where India's own line is good news
+    (the channel is positive but honest: up for 'higher is better', down for 'lower is better')."""
+    pool = list(rising.METRICS)
+    have = {m["code"] for m in pool}
+    for m in stats_catalog.metrics(skip_codes=have):
+        india = [p for p in hist.load(m["wb_indicator"]).get("IN", []) if p[0] >= rising.START_YEAR]
+        if stats_catalog.india_story_ok(m, india):
+            pool.append({"id": m["id"], "code": m["wb_indicator"], "title": f"{m['label']} in India",
+                         "unit": m["unit"], "better": m["direction"], "catalog": True, "scene": m["scene"],
+                         "line": ""})
+    return pool
+
+
+def india_metric(day, today=None, recent=(), pool=None):
+    """Today's India measure: never the one today's India Rising Short uses, and not one
     posted in the last few chart posts (on 11-23/24 the old rule picked 'income' twice)."""
-    n = len(rising.METRICS)
+    pool = pool or rising.METRICS
+    n = len(pool)
     d = india_series.day_number(today)
     video = rising.pick_metric(india_series.rotation_for(d))["id"] if india_series.series_for(d) == "rising" else None
-    order = [rising.METRICS[(day + 4 + k) % n] for k in range(n)]
+    order = [pool[(day * _stride(n) + 4 + k) % n] for k in range(n)]
     for avoid in ({video} | set(recent), {video}):
         picks = [m for m in order if m["id"] not in avoid]
         if picks:
@@ -248,7 +280,14 @@ def india_data(metric):
              for iso, name in PEERS.items()}
     return {"india": facts["points"], "world": facts["world"],
             "peers": {n: p for n, p in peers.items() if len(p) >= 4},
-            "fmt": lambda v: rising.shown(metric["unit"], v), "facts": facts, "source": source}
+            "fmt": india_fmt(metric), "facts": facts, "source": source}
+
+
+def india_fmt(metric):
+    """Catalogue statistics use the rankings formatter; the India Rising ones their own."""
+    if metric.get("catalog"):
+        return lambda v: frs.format_value(metric["unit"], v)
+    return lambda v: rising.shown(metric["unit"], v)
 
 
 # ------------------------------------------------------------------ captions
@@ -283,8 +322,12 @@ def world_time_captions(metric, data, cfg, ai):
 
 def india_captions(metric, facts, cfg, ai):
     y0, y1 = facts["y0"], facts["y1"]
-    start, end = rising.shown(metric["unit"], facts["v0"]), rising.shown(metric["unit"], facts["v1"])
-    words, topic = rising.KEYWORDS.get(metric["id"], ([], ""))
+    fmt = india_fmt(metric)
+    start, end = fmt(facts["v0"]), fmt(facts["v1"])
+    label = metric["title"].removesuffix(" in India")
+    words, topic = rising.KEYWORDS.get(metric["id"], ([f"India {label}", f"{label} India {y1}", "India progress"],
+                                                      "#" + "".join(ch for ch in label.replace("'", "").title()
+                                                                    if ch.isalnum())))
     credit = f"Source: World Bank, indicator {metric['code']}"
     note = [AI_NOTE] if ai else []
     fb = "\n".join([f"📈 India {y0} vs {y1}: {metric['title']}", f"{y0}: {start} → {y1}: {end}",
@@ -326,13 +369,14 @@ def _choose(channel, allowed, pattern=None, today=None):
 def build_world(out, today=None, metric_id=None, pattern=None):
     cfg = json.load(open("config/countries.json", encoding="utf-8"))
     metrics_cfg = frs.load_metrics()
+    every = world_metrics(metrics_cfg)
     day = day_number(today)
-    pool = [m for m in metrics_cfg["metrics"] if m["id"] == metric_id] if metric_id else \
-        world_candidates(metrics_cfg["metrics"], day,
-                         todays_ranking_video(today=today) | recent_metrics("world", RECENT_WORLD))
+    pool = [m for m in every if m["id"] == metric_id] if metric_id else \
+        world_candidates(every, day, todays_ranking_video(today=today) | recent_metrics("world", RECENT_WORLD))
     for metric in pool[:6]:
         try:
-            ranked = frs.get_ranked(metric["id"], cfg["countries"], top_n=TOP_N, metrics_cfg=metrics_cfg)
+            ranked = stats_catalog.ranked(metric, cfg["countries"], TOP_N) if metric.get("catalog") else \
+                frs.get_ranked(metric["id"], cfg["countries"], top_n=TOP_N, metrics_cfg=metrics_cfg)
         except Exception as exc:  # noqa: BLE001 -- one bad statistic must not stop the post
             print(f"[chart_post] {metric['id']}: no data ({type(exc).__name__})")
             continue
@@ -342,13 +386,13 @@ def build_world(out, today=None, metric_id=None, pattern=None):
         bars = metric.get("sort_direction", "desc") == "desc"
         allowed = [f for f in rank.FORMATS
                    if (bars or f not in rank.NEEDS_BARS)
-                   and (metric["unit"] in ADDITIVE_UNITS or f not in rank.NEEDS_TOTALS)]
+                   and (metric.get("additive", metric["unit"] in ADDITIVE_UNITS) or f not in rank.NEEDS_TOTALS)]
         timed = history_data(metric, cfg["countries"])
         if timed:
             allowed += [f for f in timefmt.WORLD_FORMATS if not (f in SPREAD_FORMATS and lopsided(timed))]
         chosen = _choose("world", allowed, pattern, today)
         fmt, theme, header = chart_patterns.parts(chosen)
-        art = _art(WORLD_SCENES.get(metric["id"], "a globe"), out)
+        art = _art(metric.get("scene") or WORLD_SCENES.get(metric["id"], "a globe"), out)
         rows, unit = rank_rows(metric, ranked, cfg["countries"])
         if fmt in timefmt.WORLD_FORMATS:
             credit, caps = world_time_captions(metric, timed, cfg, bool(art))
@@ -374,13 +418,16 @@ def build_world(out, today=None, metric_id=None, pattern=None):
 
 def build_india(out, today=None, metric_id=None, pattern=None):
     cfg = json.load(open("config/india.json", encoding="utf-8"))
-    metric = rising.pick_metric(0, metric_id) if metric_id else \
-        india_metric(day_number(today), today, recent_metrics("india", RECENT_INDIA))
+    pool = india_pool()
+    if metric_id:
+        metric = next((m for m in pool if m["id"] == metric_id), None) or rising.pick_metric(0, metric_id)
+    else:
+        metric = india_metric(day_number(today), today, recent_metrics("india", RECENT_INDIA), pool)
     data = india_data(metric)
     allowed = list(timefmt.INDIA_FORMATS) if data["peers"] else ["line", "card"]
     chosen = _choose("india", allowed, pattern, today)
     fmt, theme, header = chart_patterns.parts(chosen)
-    art = _art(INDIA_SCENES.get(metric["id"], "the Indian flag"), out)
+    art = _art(metric.get("scene") or INDIA_SCENES.get(metric["id"], "the Indian flag"), out)
     facts = data["facts"]
     credit, caps = india_captions(metric, facts, cfg, bool(art))
     post = Post(metric["title"], INDIA_SUBTITLES[fmt].format(y0=facts["y0"], y1=facts["y1"]),
