@@ -325,29 +325,29 @@
     "year": 2024
   },
   "BD:gdp_per_capita": {
-    "fetched_at": 1789980103.807475,
-    "value": 2593.41611680774,
-    "year": 2024
+    "fetched_at": 1795911925.257373,
+    "value": 2597.34352335275,
+    "year": 2025
   },
   "BD:income": {
-    "fetched_at": 1789980103.807475,
-    "value": 2820.0,
-    "year": 2024
+    "fetched_at": 1795911925.257373,
+    "value": 2840.0,
+    "year": 2025
   },
   "BD:life_expectancy": {
-    "fetched_at": 1789980103.807475,
+    "fetched_at": 1795911925.257373,
     "value": 74.93,
     "year": 2024
   },
   "BD:literacy": {
-    "fetched_at": 1789980103.807475,
+    "fetched_at": 1795911925.257373,
     "value": 79.0,
     "year": 2022
   },
   "BD:population": {
-    "fetched_at": 1789980103.807475,
-    "value": 173562364.0,
-    "year": 2024
+    "fetched_at": 1795911925.257373,
+    "value": 175686899.0,
+    "year": 2025
   },
   "BE:gdp_per_capita": {
     "fetched_at": 1789980116.0648618,
@@ -4399,15 +4399,30 @@
     "value": 1368333.0,
     "year": 2024
   },
+  "TV:gdp_per_capita": {
+    "fetched_at": 1795911923.8426747,
+    "value": 6041.44908591428,
+    "year": 2025
+  },
   "TV:income": {
-    "fetched_at": 1789984539.0224068,
-    "value": 7970.0,
+    "fetched_at": 1795911923.8426747,
+    "value": 9780.0,
+    "year": 2025
+  },
+  "TV:life_expectancy": {
+    "fetched_at": 1795911923.8426747,
+    "value": 67.259,
     "year": 2024
   },
   "TV:literacy": {
-    "fetched_at": 1789984539.0224068,
+    "fetched_at": 1795911923.8426747,
     "value": 100.0,
     "year": 2022
+  },
+  "TV:population": {
+    "fetched_at": 1795911923.8426747,
+    "value": 9492.0,
+    "year": 2025
   },
   "TW:gdp_per_capita": {
     "fetched_at": 1789977712.7444828,
