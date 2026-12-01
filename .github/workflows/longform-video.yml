@@ -231,7 +231,7 @@ jobs:
           TAG="longform-${FORMAT}-$(date -u +%Y%m%d-%H%M%S)"
           gh release create "$TAG" build/long/final.mp4 \
             --title "$TAG" --notes "Automated long-form video (format $FORMAT, every 3 days)" --latest=false
-          echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/final.mp4" >> "$GITHUB_OUTPUT"
+          echo "video_url=${MEDIA_BASE_URL:-https://github.com/${GITHUB_REPOSITORY}/releases/download}/${TAG}/final.mp4" >> "$GITHUB_OUTPUT"
 
       - name: Post to Facebook (Buffer, regular video)
         id: post_buffer
@@ -239,6 +239,8 @@ jobs:
         continue-on-error: true
         env:
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          MAIN_FACEBOOK_PAGE_ID: ${{ secrets.MAIN_FACEBOOK_PAGE_ID }}
+          MAIN_FACEBOOK_PAGE_TOKEN: ${{ secrets.MAIN_FACEBOOK_PAGE_TOKEN }}
           BUFFER_ORG_ID: ${{ secrets.BUFFER_ORG_ID }}
           BUFFER_FACEBOOK_CHANNEL_ID: ${{ secrets.BUFFER_FACEBOOK_CHANNEL_ID }}
           VIDEO_URL: ${{ steps.publish_asset.outputs.video_url }}

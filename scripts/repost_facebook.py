@@ -40,7 +40,8 @@ def main():
     ap.add_argument("--youtube-id", required=True)
     args = ap.parse_args()
     caption = youtube_text(args.youtube_id).replace("#Shorts", "").strip()
-    url = f"https://github.com/{REPO}/releases/download/{args.release}/final.mp4"
+    base = os.environ.get("MEDIA_BASE_URL") or f"https://github.com/{REPO}/releases/download"
+    url = f"{base}/{args.release}/final.mp4"
     page = Page(os.environ["FACEBOOK_PAGE_ID"], os.environ["FACEBOOK_PAGE_TOKEN"],
                 os.environ.get("FB_GRAPH_VERSION", "v23.0"))
     try:

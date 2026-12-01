@@ -25,8 +25,10 @@ import time
 import requests
 
 GRAPH = "https://graph.facebook.com/{version}"
+GRAPH_VIDEO = "https://graph-video.facebook.com/{version}"   # file uploads of regular videos
 RUPLOAD = "https://rupload.facebook.com/video-upload/{version}/{video_id}"
 STATUS_TRIES, STATUS_WAIT = 30, 10   # up to 5 minutes for Facebook to fetch and process
+MAX_CHUNKS = 200                     # Facebook picks the chunk size (a few MB to ~50 MB)
 
 
 class FacebookError(RuntimeError):
@@ -75,8 +77,12 @@ class Page:
         return data["video_id"]
 
     def pull(self, video_id, video_url):
-        _check(self.http.post(RUPLOAD.format(version=self.version, video_id=video_id), timeout=120,
-                              headers={"Authorization": f"OAuth {self.token}", "file_url": video_url}))
+        """Upload the video's bytes (fetched here). Facebook fetching the URL itself was
+        refused for the cloud link host ("403 Restricted by robots.txt", 2026-11-27)."""
+        data = fetch_bytes(video_url)
+        _check(self.http.post(RUPLOAD.format(version=self.version, video_id=video_id), timeout=600,
+                              headers={"Authorization": f"OAuth {self.token}", "offset": "0",
+                                       "file_size": str(len(data))}, data=data))
 
     def finish(self, video_id, caption):
         return _check(self.http.post(f"{self.base}/{self.page_id}/video_reels", timeout=60,
@@ -106,19 +112,43 @@ class Page:
         return video_id
 
 
+def fetch_bytes(url):
+    """The file behind a public URL (our own media link)."""
+    resp = requests.get(url, timeout=300)
+    resp.raise_for_status()
+    return resp.content
+
+
 def post_video(page, video_url, title, description):
-    """A regular (non-Reel) Page video, for the long-form: Facebook pulls it from the URL."""
-    data = _check(page.http.post(f"{page.base}/{page.page_id}/videos", timeout=300,
-                                 params={"file_url": video_url, "title": title[:250],
-                                         "description": description, "access_token": page.token}))
-    return data.get("id")
+    """A regular (non-Reel) Page video, for the long-form, sent in chunks: Facebook refuses
+    a 165 MB file in one request (HTTP 413, 2026-11-28)."""
+    data = fetch_bytes(video_url)
+    url = f"{GRAPH_VIDEO.format(version=page.version)}/{page.page_id}/videos"
+    session = _check(page.http.post(url, timeout=60, params={
+        "upload_phase": "start", "file_size": str(len(data)), "access_token": page.token}))
+    session_id = session["upload_session_id"]
+    start, end = int(session["start_offset"]), int(session["end_offset"])
+    for _ in range(MAX_CHUNKS):
+        if start >= end:
+            break
+        step = _check(page.http.post(url, timeout=600, params={
+            "upload_phase": "transfer", "upload_session_id": session_id, "start_offset": str(start),
+            "access_token": page.token},
+            files={"video_file_chunk": ("chunk.mp4", data[start:end], "application/octet-stream")}))
+        start, end = int(step["start_offset"]), int(step["end_offset"])
+    else:
+        raise FacebookError("Facebook kept asking for more chunks than the file has")
+    _check(page.http.post(url, timeout=120, params={
+        "upload_phase": "finish", "upload_session_id": session_id, "title": title[:250],
+        "description": description, "access_token": page.token}))
+    return session.get("video_id")
 
 
 def post_photo(page, image_url, caption):
-    """A Page photo post (the daily chart image): Facebook fetches the picture from the URL."""
+    """A Page photo post (the daily chart image), uploaded as a file."""
     data = _check(page.http.post(f"{page.base}/{page.page_id}/photos", timeout=120,
-                                 params={"url": image_url, "message": caption, "published": "true",
-                                         "access_token": page.token}))
+                                 params={"message": caption, "published": "true", "access_token": page.token},
+                                 files={"source": ("chart.jpg", fetch_bytes(image_url), "image/jpeg")}))
     return data.get("post_id") or data.get("id")
 
 

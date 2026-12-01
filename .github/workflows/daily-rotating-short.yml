@@ -440,7 +440,7 @@ jobs:
           TAG="rotating-${SERIES}-$(date -u +%Y%m%d-%H%M%S)"
           gh release create "$TAG" build/final.mp4 \
             --title "$TAG" --notes "Automated rotating short (1/day, series=$SERIES)" --latest=false
-          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/final.mp4"
+          URL="${MEDIA_BASE_URL:-https://github.com/${GITHUB_REPOSITORY}/releases/download}/${TAG}/final.mp4"
           echo "video_url=$URL" >> "$GITHUB_OUTPUT"
           echo "Public video URL: $URL"
 
@@ -450,6 +450,8 @@ jobs:
         continue-on-error: true
         env:
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          MAIN_FACEBOOK_PAGE_ID: ${{ secrets.MAIN_FACEBOOK_PAGE_ID }}
+          MAIN_FACEBOOK_PAGE_TOKEN: ${{ secrets.MAIN_FACEBOOK_PAGE_TOKEN }}
           BUFFER_ORG_ID: ${{ secrets.BUFFER_ORG_ID }}
           BUFFER_FACEBOOK_CHANNEL_ID: ${{ secrets.BUFFER_FACEBOOK_CHANNEL_ID }}
           BUFFER_TIKTOK_CHANNEL_ID: ${{ secrets.BUFFER_TIKTOK_CHANNEL_ID }}

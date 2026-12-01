@@ -17,6 +17,7 @@ Usage (workflows, GH_TOKEN with actions: write):
 """
 import argparse
 import json
+import os
 import subprocess
 import sys
 from datetime import date, datetime, timedelta, timezone
@@ -67,6 +68,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--me", required=True, help="this workflow's series (rankings, comparison, rotating, longform)")
     args = ap.parse_args()
+    if os.environ.get("CLOUD_RUNNER"):
+        print("[catch_up] not needed: the cloud scheduler runs every schedule")
+        return 0
     now = datetime.now(timezone.utc)
     turn = short_series_for((now.date() - EPOCH).days)
     try:

@@ -71,6 +71,23 @@ def resolve_org(token):
     return orgs[0]["id"]
 
 
+def list_channels(token, org_id=None):
+    org_id = org_id or resolve_org(token)
+    # the id is inlined (as in this file's docstring) rather than typed as a variable
+    d = gql(token, "query { channels(input: {organizationId: %s}) { id name service } }" % json.dumps(org_id))
+    return d["channels"]
+
+
+def resolve_tiktok_channel(token, org_id=None):
+    """The Buffer TikTok channel when BUFFER_TIKTOK_CHANNEL_ID isn't set: used only when the
+    account has exactly one, so a post can never land on the wrong account."""
+    tiktok = [c for c in list_channels(token, org_id) if str(c.get("service", "")).lower() == "tiktok"]
+    if len(tiktok) != 1:
+        raise RuntimeError(f"found {len(tiktok)} TikTok channels in Buffer -- set BUFFER_TIKTOK_CHANNEL_ID")
+    print(f"[post_buffer] TikTok channel: {tiktok[0].get('name', '?')}")
+    return tiktok[0]["id"]
+
+
 def read_text(path, default=""):
     if path and os.path.exists(path):
         with open(path, encoding="utf-8") as f:
@@ -97,6 +114,36 @@ def create_post(token, channel_id, text, video_url, metadata, image_url=None):
     return False, res.get("message", res["__typename"])
 
 
+def direct_facebook_configured():
+    return bool(os.environ.get("MAIN_FACEBOOK_PAGE_ID", "").strip()
+                and os.environ.get("MAIN_FACEBOOK_PAGE_TOKEN", "").strip())
+
+
+def post_facebook_direct(args, fb_type, caption, title):
+    """Post to the main Facebook Page with the Graph API (post_facebook.py): a Reel for
+    Shorts, a regular video for the long-form, a photo for the chart image."""
+    import requests
+    import post_facebook as fb
+
+    page = fb.Page(os.environ["MAIN_FACEBOOK_PAGE_ID"].strip(), os.environ["MAIN_FACEBOOK_PAGE_TOKEN"].strip(),
+                   os.environ.get("FB_GRAPH_VERSION", "v23.0"))
+    try:
+        page.use_page_token()
+        if args.image_url:
+            post_id = fb.post_photo(page, args.image_url, caption)
+        elif fb_type == "post":
+            post_id = fb.post_video(page, args.video_url, title, caption)
+        else:
+            post_id = page.post_reel(args.video_url, caption)
+        print(f"[post_buffer] facebook (direct to the Page): posted {post_id}")
+        return True
+    except fb.FacebookError as exc:
+        print(f"[post_buffer] facebook (direct to the Page): FAILED {exc}")
+    except requests.RequestException as exc:  # its text can contain the URL with the token
+        print(f"[post_buffer] facebook (direct to the Page): FAILED network error ({type(exc).__name__})")
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--video-url", default=None,
@@ -119,19 +166,6 @@ def main():
     platforms = {p.strip() for p in args.platforms.split(",") if p.strip()}
     fb_type = "post" if args.image_url else args.facebook_type
 
-    token = os.environ.get("BUFFER_API_KEY", "").strip()
-    if not token:
-        print("::warning::[post_buffer] BUFFER_API_KEY not set — skipping Buffer posting.",
-              file=sys.stderr)
-        sys.exit(0)  # optional platform: don't fail the whole run
-
-    fb_id = os.environ.get("BUFFER_FACEBOOK_CHANNEL_ID", "").strip() if "facebook" in platforms else ""
-    tt_id = os.environ.get("BUFFER_TIKTOK_CHANNEL_ID", "").strip() if "tiktok" in platforms else ""
-    if not (fb_id or tt_id):
-        print("[post_buffer] no BUFFER_FACEBOOK_CHANNEL_ID / BUFFER_TIKTOK_CHANNEL_ID "
-              "set — nothing to post.", file=sys.stderr)
-        sys.exit(0)
-
     script = {}
     if os.path.exists(args.script):
         with open(args.script, encoding="utf-8") as f:
@@ -140,6 +174,33 @@ def main():
     title = read_text(args.title_file) or (f"{name}" if name else "A new country every day")
 
     failures = 0
+    # Facebook goes straight to the main Page when its token is set (since 2026-11-27);
+    # Buffer then only carries TikTok.
+    if "facebook" in platforms and direct_facebook_configured():
+        caption = read_text(args.caption_facebook) or f"{name} — {script.get('specialty','')}"
+        failures += 0 if post_facebook_direct(args, fb_type, caption, title) else 1
+        platforms.discard("facebook")
+
+    token = os.environ.get("BUFFER_API_KEY", "").strip()
+    if not token:
+        if platforms:
+            print("::warning::[post_buffer] BUFFER_API_KEY not set — skipping Buffer posting.",
+                  file=sys.stderr)
+        sys.exit(1 if failures else 0)  # optional platform: don't fail the whole run
+
+    fb_id = os.environ.get("BUFFER_FACEBOOK_CHANNEL_ID", "").strip() if "facebook" in platforms else ""
+    tt_id = os.environ.get("BUFFER_TIKTOK_CHANNEL_ID", "").strip() if "tiktok" in platforms else ""
+    if "tiktok" in platforms and not tt_id:
+        try:
+            tt_id = resolve_tiktok_channel(token, os.environ.get("BUFFER_ORG_ID", "").strip() or None)
+        except (RuntimeError, requests.RequestException, KeyError) as exc:
+            print(f"[post_buffer] tiktok: FAILED to find the channel ({type(exc).__name__}: {str(exc)[:200]})")
+            failures += 1
+    if not (fb_id or tt_id):
+        if platforms:
+            print("[post_buffer] no BUFFER_FACEBOOK_CHANNEL_ID / BUFFER_TIKTOK_CHANNEL_ID "
+                  "set — nothing to post.", file=sys.stderr)
+        sys.exit(1 if failures else 0)
 
     if fb_id:
         caption = read_text(args.caption_facebook) or f"{name} — {script.get('specialty','')}"

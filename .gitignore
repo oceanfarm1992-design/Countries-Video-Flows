@@ -40,3 +40,6 @@ Thumbs.db
 client_secret*.json
 token*.json
 *credentials*.json
+
+# Modal deploy staging (cloud/modal_app.py exports the code and voice engine here)
+cloud/.build/

@@ -116,6 +116,8 @@ jobs:
           PATTERN: ${{ inputs.pattern }}
           REPLICATE_API_KEY: ${{ secrets.REPLICATE_API_KEY }}
           BUFFER_API_KEY: ${{ secrets.BUFFER_API_KEY }}
+          MAIN_FACEBOOK_PAGE_ID: ${{ secrets.MAIN_FACEBOOK_PAGE_ID }}
+          MAIN_FACEBOOK_PAGE_TOKEN: ${{ secrets.MAIN_FACEBOOK_PAGE_TOKEN }}
           BUFFER_ORG_ID: ${{ secrets.BUFFER_ORG_ID }}
           BUFFER_FACEBOOK_CHANNEL_ID: ${{ secrets.BUFFER_FACEBOOK_CHANNEL_ID }}
           BUFFER_TIKTOK_CHANNEL_ID: ${{ secrets.BUFFER_TIKTOK_CHANNEL_ID }}
@@ -136,7 +138,7 @@ jobs:
             fi
             TAG="chart-$ch-$(date -u +%Y%m%d-%H%M%S)"
             gh release create "$TAG" "$out/chart.jpg" --title "$TAG" --notes "Daily chart image post ($ch)" --latest=false
-            URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/chart.jpg"
+            URL="${MEDIA_BASE_URL:-https://github.com/${GITHUB_REPOSITORY}/releases/download}/${TAG}/chart.jpg"
             if [ "$ch" = "world" ]; then
               python scripts/post_buffer.py --image-url "$URL" --script "$out/post.json" \
                 --caption-facebook "$out/caption_facebook.txt" --caption-tiktok "$out/caption_tiktok.txt" \

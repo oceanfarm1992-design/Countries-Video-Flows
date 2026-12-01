@@ -166,6 +166,18 @@ def run_kokoro(text, out_wav, voice, lang_code="a"):
 
 
 # ------------------------------------------------------------------------- StyleTTS2
+def _local_voice_file(name):
+    """Path of `name` in VOICE_REF_DIR (the private voice folder mounted in the cloud
+    runner, replacing the GitHub repo), or None when that folder isn't set."""
+    root = os.environ.get("VOICE_REF_DIR", "").strip()
+    if not root:
+        return None
+    path = os.path.join(root, name)
+    if not os.path.isfile(path):
+        raise RuntimeError(f"{name} is missing from VOICE_REF_DIR")
+    return path
+
+
 def _fetch_voice_reference(cache_path=VOICE_REF_CACHE):
     """Download the private reference voice clip at runtime via a fine-grained,
     read-only PAT scoped to a separate private repo. Never committed anywhere —
@@ -173,6 +185,10 @@ def _fetch_voice_reference(cache_path=VOICE_REF_CACHE):
     global _VOICE_REF_PATH
     if _VOICE_REF_PATH and os.path.exists(_VOICE_REF_PATH):
         return _VOICE_REF_PATH
+    local = _local_voice_file(VOICE_REF_FILE)
+    if local:
+        _VOICE_REF_PATH = local
+        return local
     pat = os.environ.get("VOICE_REPO_PAT", "").strip()
     if not pat:
         raise RuntimeError("VOICE_REPO_PAT is not set — cannot fetch the cloned-voice reference sample.")
@@ -310,6 +326,9 @@ _VOICE_KWARGS = None
 
 def _fetch_repo_file(name, cache_dir="build/.voice_refs"):
     """Download one file from the private voice repo (same read-only PAT)."""
+    local = _local_voice_file(name)
+    if local:
+        return local
     pat = os.environ.get("VOICE_REPO_PAT", "").strip()
     if not pat:
         raise RuntimeError("VOICE_REPO_PAT is not set — cannot fetch voice reference files.")

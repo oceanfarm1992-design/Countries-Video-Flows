@@ -262,12 +262,13 @@ def test_buffer_sends_an_image_asset(monkeypatch):
 
 def test_facebook_photo_post(monkeypatch):
     class Http:
-        def post(self, url, params=None, timeout=None):
-            self.url, self.params = url, params
+        def post(self, url, params=None, timeout=None, files=None):
+            self.url, self.params, self.files = url, params, files
             return Resp({"id": "1", "post_id": "page_1"})
+    monkeypatch.setattr(post_facebook, "fetch_bytes", lambda url: b"JPEG")
     page = post_facebook.Page("123", "tok", session=Http())
     assert post_facebook.post_photo(page, "https://x/chart.jpg", "hi") == "page_1"
-    assert page.http.url.endswith("/123/photos") and page.http.params["url"] == "https://x/chart.jpg"
+    assert page.http.url.endswith("/123/photos") and page.http.files["source"][1] == b"JPEG"
 
 
 def test_world_title_for_a_statistic_without_its_own_name():

@@ -136,7 +136,7 @@ jobs:
         run: |
           TAG="race-india-$(date -u +%Y%m%d-%H%M%S)"
           gh release create "$TAG" build/race/final.mp4 --title "$TAG" --notes "India weekly bar-chart race" --latest=false
-          echo "video_url=https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/final.mp4" >> "$GITHUB_OUTPUT"
+          echo "video_url=${MEDIA_BASE_URL:-https://github.com/${GITHUB_REPOSITORY}/releases/download}/${TAG}/final.mp4" >> "$GITHUB_OUTPUT"
 
       - name: Post to YouTube (India channel)
         id: post_youtube

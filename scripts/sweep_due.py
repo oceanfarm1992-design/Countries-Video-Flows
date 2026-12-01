@@ -95,9 +95,12 @@ def last_run(workflow, now):
 
 
 def main():
+    if os.environ.get("CLOUD_RUNNER"):
+        print("[sweep] not needed: the cloud scheduler runs every schedule")
+        return 0
     now = datetime.now(timezone.utc)
     try:
-        tags = [r["tagName"] for r in json.loads(_gh("release", "list", "--limit", "100", "--json", "tagName"))]
+        tags =[r["tagName"] for r in json.loads(_gh("release", "list", "--limit", "100", "--json", "tagName"))]
         started = set()
         for name in due_jobs(now, tags, os.environ.get("INDIA_ENABLED") == "true"):
             workflow, *_, inputs, _ = JOBS[name]

@@ -1,8 +1,47 @@
 # Countries Video Flows
 
 A fully automated pipeline that builds vertical (9:16) country-themed Shorts and posts
-them to **YouTube**, **Facebook** and **TikTok** every day. Everything runs on GitHub
-Actions. Narration uses the channel owner's cloned voice (StyleTTS2).
+them to **YouTube**, **Facebook** and **TikTok** every day. The same workflows run on
+either GitHub Actions or Modal (see [Two ways to run](#two-ways-to-run)). Narration uses
+the channel owner's cloned voice (StyleTTS2).
+
+## Two ways to run
+
+The `.github/workflows/*.yml` files are the single description of every job. Pick **one**
+of the two runners. Running both posts every video twice.
+
+| | A. GitHub Actions | B. Modal (`cloud/`) |
+|---|---|---|
+| Good for | Forks; free for public repos | Heavy daily use without Actions limits (this channel since 2026-11-27) |
+| Scheduling | The workflows' own `schedule:` lines | `dispatcher` reads those same lines every 5 minutes |
+| Secrets | Repo secrets (table below) | Modal secret `world-videos` with the same names, plus `world-videos-youtube-main` / `-india` |
+| Posted files | GitHub Release assets | The `media` web endpoint (`MEDIA_BASE_URL`) |
+| State (`logs/`, caches) | Committed back to the repo | Volume `world-videos-state` |
+| Cost | Free minutes | About 1¢ per Short, 3¢ per long video (Modal's $30 monthly credit covers it) |
+
+**A. GitHub Actions.** Fork the repo, add the secrets below, enable Actions on the fork,
+then start with a dry run (`workflow_dispatch`, `dry_run: true`). Nothing else is needed;
+the `cloud/` folder is ignored.
+
+**B. Modal.** Turn Actions off for the repo (Settings → Actions → Disable), then:
+
+```bash
+pip install modal && modal setup
+modal secret create world-videos OPENAI_API_KEY=... BUFFER_API_KEY=...   # the SECRET_NAMES in cloud/modal_app.py
+python scripts/authorize_youtube_modal.py --channel main                 # and --channel india
+modal volume put voice-reference <your voice_ref folder> /voice_ref      # your own voice reference
+CLOUD_REPOSITORY=<owner>/<repo> VOICE_ENGINE_SRC=<voice engine clone> modal deploy cloud/modal_app.py
+modal run cloud/modal_app.py::trigger --workflow weekly-report-card.yml --inputs '{"dry_run": true, "force_run": true}'
+modal run cloud/modal_app.py::pause --no-on                              # start the schedule (paused after the first deploy)
+```
+
+`cloud/gha.py` runs the workflow steps and `${{ }}` expressions, and stand-ins replace
+`gh` (releases, issues, run list) and `git` (commits go to the state volume). The scripts
+check `CLOUD_RUNNER` and `MEDIA_BASE_URL`, and behave as before on GitHub.
+
+To switch from B back to A: pause Modal (`modal run cloud/modal_app.py::pause`), copy
+the state volume's `overlay/` (logs and caches) into the repo and commit it, then
+re-enable Actions.
 
 ## Series
 
@@ -74,6 +113,7 @@ with a named source. Ties use competition ranking, and stale live data is droppe
 | `YOUTUBE_CLIENT_ID`, `YOUTUBE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` | YouTube upload |
 | `PEXELS_API_KEY`, `PIXABAY_API_KEY` | Stock footage (optional) |
 | `NEWS_API_KEY` | Headlines for the trending series |
+| `MAIN_FACEBOOK_PAGE_ID`, `MAIN_FACEBOOK_PAGE_TOKEN` | Optional: post Facebook straight to the Page (Buffer then only posts TikTok) |
 
 ## Manual runs
 
