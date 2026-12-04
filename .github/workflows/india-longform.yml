@@ -2,8 +2,8 @@ name: india-longform
 
 # The India channel's weekly long video, "India in 10 Charts" (8-10 min, 16:9): one theme a week
 # (economy, people and health, technology and energy), every figure from the World Bank's
-# saved history, each chart over real Indian footage. Sundays from 15:00 UTC; that day's Short
-# moves to 17:00. Scheduled runs do nothing until INDIA_ENABLED is "true".
+# saved history, each chart over real Indian footage. Sundays, 09:00-11:00 IST; no Short that
+# day. Scheduled runs do nothing until INDIA_ENABLED is "true".
 on:
   schedule:
     - cron: "11 * * * 0"
@@ -32,8 +32,8 @@ concurrency:
   group: india-longform
   cancel-in-progress: false
 
-env:
-  TARGET_HOUR_UTC: "15"
+# Posting times: scripts/india_series.py (14:00-16:00 IST weekdays, 09:00-11:00 IST weekends;
+# one India video a day: Thu race, Sat report card, Sun long video, Short on the other days).
 
 jobs:
   build_and_post:
@@ -72,6 +72,7 @@ jobs:
           from datetime import datetime, timezone
           sys.path.insert(0, "scripts")
           from post_gate import spacing_block
+          from india_series import window_block
 
           now = datetime.now(timezone.utc)
           force = os.environ.get("FORCE_RUN", "").lower() == "true" and os.environ.get("IS_SCHEDULE") != "true"
@@ -85,12 +86,10 @@ jobs:
                   posted = any(r["tagName"].startswith(f"india-long-{now:%Y%m%d}-") for r in json.loads(out))
               except Exception as exc:
                   skip, reason, posted = True, f"could not read releases ({type(exc).__name__})", True
-              if not skip and now.weekday() != 6:
-                  skip, reason = True, "the long video posts on Sundays"
-              elif not skip and posted:
+              if not skip and posted:
                   skip, reason = True, "this week's long video is already posted"
-              elif not skip and now.hour < int(os.environ["TARGET_HOUR_UTC"]):
-                  skip, reason = True, f"too early (now {now:%H:%M} UTC)"
+              elif not skip and window_block("long", now):
+                  skip, reason = True, window_block("long", now)
               elif not skip:
                   wait = spacing_block(now, channel="india")
                   if wait:

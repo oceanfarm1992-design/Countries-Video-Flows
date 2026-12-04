@@ -78,7 +78,22 @@ def test_india_post_waits_only_for_india_posts(monkeypatch):
     monkeypatch.setattr(post_gate, "_gh_json", lambda args: recent_world)
     monkeypatch.setattr(post_gate, "_other_build_running", lambda channel="world": False)
     assert post_gate.spacing_block(now, channel="india") is None
-    assert "last post" in post_gate.spacing_block(now, channel="world")
+    assert "already posted today" in post_gate.spacing_block(now, channel="world")
+
+
+def test_the_world_channel_posts_one_video_a_day(monkeypatch):
+    world = [{"tagName": "longform-A-20261204-073000", "publishedAt": "2026-12-04T07:30:00Z"},
+             {"tagName": "chart-world-20261205-120000", "publishedAt": "2026-12-05T12:00:00Z"}]
+    india = [{"tagName": "india-untold-20261205-150000", "publishedAt": "2026-12-05T15:00:00Z"}]
+    monkeypatch.setattr(post_gate, "_gh_json", lambda args: world + india)
+    monkeypatch.setattr(post_gate, "_other_build_running", lambda channel="world": False)
+    # hours later the same day: blocked, however long ago
+    assert "one a day" in post_gate.spacing_block(datetime(2026, 12, 4, 18, 0, tzinfo=timezone.utc))
+    # next day: free (the chart image and India's video don't count)
+    assert post_gate.spacing_block(datetime(2026, 12, 5, 16, 0, tzinfo=timezone.utc)) is None
+    # India has its own one-a-day limit, not touched by world posts
+    assert "one a day" in post_gate.spacing_block(datetime(2026, 12, 5, 18, 0, tzinfo=timezone.utc), channel="india")
+    assert post_gate.spacing_block(datetime(2026, 12, 6, 4, 0, tzinfo=timezone.utc), channel="india") is None
 
 
 def test_comparison_matches_the_kind_of_place():

@@ -28,6 +28,9 @@ INDIA_RACE_PREFIX = "race-india-"   # the India bar race: an India post, not tag
 # release too, but an image post must never hold back a video, so the gap ignores them.
 INDIA_REPORT_PREFIX = "report-india-"   # India's report card (world cards are report-YYYYMMDD-)
 CHART_TAG_PREFIX = "chart-"
+# Channels that post at most one video per (UTC) day, whatever kind (owner, 2026-12-02).
+# daily_variation.world_post_for plans which one; this is the backstop against a second.
+ONE_VIDEO_A_DAY = {"world", "india"}   # India from 2026-12-04 (india_series.india_post_for)
 
 
 def _gh_json(args):
@@ -73,6 +76,8 @@ def spacing_block(now=None, min_gap_minutes=MIN_GAP_MINUTES, channel="world"):
     if building:
         return "another video workflow is mid-build"
     stamps = channel_release_times(releases, channel)
+    if channel in ONE_VIDEO_A_DAY and any(s.date() == now.date() for s in stamps):
+        return f"a {channel} video is already posted today (one a day)"
     if not stamps:
         return None
     age_min = (now - max(stamps)).total_seconds() / 60

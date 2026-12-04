@@ -1,6 +1,7 @@
 name: weekly-report-card
 
 # Country Report Card (scripts/report_card.py + scripts/render_report_card.py): every Saturday
+# (Sunday when Saturday is the long video's day; daily_variation.world_post_for)
 # from 14:00 UTC (18:00 Dubai) one country is graded A to F on eight subjects -- each grade its
 # real standing among every country with recent World Bank data. Least recently graded country
 # first; only countries whose real overall grade is C or better (always positive, never a
@@ -8,8 +9,8 @@ name: weekly-report-card
 # Tagged report-YYYYMMDD-...; the India edition has its own workflow (india-report-card.yml).
 on:
   schedule:
-    - cron: "41 * * * 6"
-    - cron: "11 * * * 6"   # second tick: GitHub drops many scheduled runs
+    - cron: "41 * * * 6,0"
+    - cron: "11 * * * 6,0"   # second tick: GitHub drops many scheduled runs
   workflow_dispatch:
     inputs:
       force_run:
@@ -57,7 +58,7 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Gate (Saturdays, once a week, spaced from other posts)
+      - name: Gate (Saturday or Sunday per the daily plan, once a week, spaced from other posts)
         id: gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -69,7 +70,9 @@ jobs:
           from datetime import datetime, timezone
           sys.path.insert(0, "scripts")
           from post_gate import spacing_block
+          from daily_variation import day_number_for, short_series_for
           now = datetime.now(timezone.utc)
+          turn = short_series_for(day_number_for(now.date()))
           force = os.environ.get("FORCE_RUN", "").lower() == "true"
           skip, reason = False, "force_run=true" if force else "due"
           if not force:
@@ -79,8 +82,8 @@ jobs:
                   posted = any(r["tagName"].startswith(f"report-{now:%Y%m%d}-") for r in json.loads(out))
               except Exception as exc:
                   skip, reason, posted = True, f"could not read releases ({type(exc).__name__})", True
-              if not skip and now.weekday() != 5:
-                  skip, reason = True, "the report card posts on Saturdays"
+              if not skip and turn != "report_card":
+                  skip, reason = True, f"not the report card's day ({turn} posts today)"
               elif not skip and posted:
                   skip, reason = True, "this week's report card is already posted"
               elif not skip and now.hour < int(os.environ["TARGET_HOUR_UTC"]):

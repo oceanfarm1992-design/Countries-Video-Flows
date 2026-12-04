@@ -1,6 +1,6 @@
 name: india-untold-short
 
-# The India channel: one Short a day, the series taking turns (scripts/india_series.py):
+# The India channel: one Short on Mon/Tue/Wed/Fri (14:00-16:00 IST), the series taking turns (scripts/india_series.py):
 #   rising - one development measure, year by year, as an animated chart (World Bank data)
 #   untold - a real, lesser-known place in confirmed photos ("This is not Switzerland...")
 # It is a separate channel with its own workflow, its own release tags (india-<series>-...),
@@ -46,9 +46,8 @@ concurrency:
   group: india-untold-short
   cancel-in-progress: false
 
-env:
-  # 15:00 UTC = 19:00 Dubai = 20:30 India: evening viewing for the Indian audience.
-  TARGET_HOUR_UTC: "15"
+# Posting times: scripts/india_series.py (14:00-16:00 IST weekdays, 09:00-11:00 IST weekends;
+# one India video a day: Thu race, Sat report card, Sun long video, Short on the other days).
 
 jobs:
   build_and_post:
@@ -88,14 +87,11 @@ jobs:
           from datetime import datetime, timezone
           sys.path.insert(0, "scripts")
           from post_gate import spacing_block
-          from india_series import day_number, rotation_for, series_for
+          from india_series import IST, day_number, rotation_for, series_for, window_block
 
           now = datetime.now(timezone.utc)
           force = os.environ.get("FORCE_RUN", "").lower() == "true"
           scheduled = os.environ.get("IS_SCHEDULE") == "true"
-          target = int(os.environ["TARGET_HOUR_UTC"])
-          if now.weekday() == 6:  # Sunday: the weekly long video posts at 15:00, the Short later
-              target = 17
           skip, reason = False, "ok"
           if scheduled and os.environ.get("ENABLED") != "true":
               skip, reason = True, "India channel not enabled yet (variable INDIA_ENABLED)"
@@ -109,13 +105,13 @@ jobs:
                   skip, reason, posted = True, f"could not read releases ({type(exc).__name__}) -- failing closed", True
               if not skip and posted:
                   skip, reason = True, "today's India Short is already posted"
-              elif not skip and now.hour < target:
-                  skip, reason = True, f"too early (now {now:%H:%M} UTC, due {target:02d}:00)"
+              elif not skip and window_block("short", now):
+                  skip, reason = True, window_block("short", now)
               elif not skip:
                   wait = spacing_block(now, channel="india")
                   if wait:
                       skip, reason = True, wait
-          day = day_number(now.date())
+          day = day_number(now.astimezone(IST).date())
           series = os.environ.get("SERIES_OVERRIDE") or series_for(day)
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"skip={'true' if skip else 'false'}\n")

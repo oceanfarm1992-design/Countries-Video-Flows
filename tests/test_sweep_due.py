@@ -8,24 +8,33 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import chart_post as cp  # noqa: E402
 import sweep_due as sw  # noqa: E402
 
-WED = datetime(2026, 11, 25, 16, 0, tzinfo=timezone.utc)      # a Wednesday, 16:00 UTC
+TUE = datetime(2026, 12, 8, 16, 0, tzinfo=timezone.utc)       # the bar race's day in the daily plan, 16:00 UTC
 
 
-def test_what_is_due_on_a_wednesday_afternoon():
-    assert sw.due_jobs(WED, [], india_enabled=True) == ["india_short", "chart_india", "chart_world", "bar_race"]
+def test_what_is_due_on_a_race_day_afternoon():
+    assert sw.due_jobs(TUE, [], india_enabled=True) == ["chart_india", "chart_world", "bar_race"]
+
+
+def test_india_posts_start_inside_their_ist_windows():
+    weekday_short = datetime(2026, 12, 8, 8, 30, tzinfo=timezone.utc)    # 14:00 IST, Tuesday
+    assert "india_short" in sw.due_jobs(weekday_short, [], True)
+    assert "india_short" not in sw.due_jobs(datetime(2026, 12, 8, 7, 0, tzinfo=timezone.utc), [], True)
+    assert "india_short" not in sw.due_jobs(datetime(2026, 12, 8, 10, 30, tzinfo=timezone.utc), [], True)
+    assert "india_short" not in sw.due_jobs(weekday_short, ["india-untold-20261208-083000"], True)
 
 
 def test_posted_items_and_the_india_switch_are_respected():
-    tags = ["india-rising-20261125-150500", "chart-world-20261125-120100", "race-20261125-141000",
-            "chart-india-20261124-073000"]                       # yesterday's India chart does not count
-    assert sw.due_jobs(WED, tags, india_enabled=True) == ["chart_india"]
-    assert sw.due_jobs(WED, [], india_enabled=False) == ["chart_world", "bar_race"]
+    tags = ["india-rising-20261208-150500", "chart-world-20261208-120100", "race-20261208-141000",
+            "chart-india-20261207-073000"]                       # yesterday's India chart does not count
+    assert sw.due_jobs(TUE, tags, india_enabled=True) == ["chart_india"]
+    assert sw.due_jobs(TUE, [], india_enabled=False) == ["chart_world", "bar_race"]
 
 
-def test_the_india_long_video_is_not_mistaken_for_the_daily_short():
-    sunday = datetime(2026, 11, 29, 17, 30, tzinfo=timezone.utc)
-    due = sw.due_jobs(sunday, ["india-long-20261129-150300"], india_enabled=True)
-    assert "india_short" in due and "india_long" not in due
+def test_sunday_is_the_india_long_videos_day_with_no_short():
+    sunday = datetime(2026, 12, 6, 3, 0, tzinfo=timezone.utc)            # 08:30 IST
+    due = sw.due_jobs(sunday, [], india_enabled=True)
+    assert "india_long" in due and "india_short" not in due
+    assert "india_long" not in sw.due_jobs(sunday, ["india-long-20261206-033000"], india_enabled=True)
 
 
 def test_nothing_is_started_before_its_time_or_in_the_night():
@@ -60,15 +69,15 @@ def test_recent_metrics_are_read_per_channel(tmp_path):
     assert cp.recent_metrics("india", 1, str(log)) == {"infant"}
 
 
-def test_world_races_mon_wed_fri_and_the_india_race_on_thursday():
-    monday = datetime(2026, 11, 30, 15, 0, tzinfo=timezone.utc)
-    thursday = datetime(2026, 11, 26, 14, 0, tzinfo=timezone.utc)
-    assert "bar_race" in sw.due_jobs(monday, [], True)
+def test_the_world_race_follows_the_daily_plan_and_the_india_race_is_on_thursday():
+    race_day = datetime(2026, 12, 15, 15, 0, tzinfo=timezone.utc)
+    other_day = datetime(2026, 12, 14, 15, 0, tzinfo=timezone.utc)      # a rotating Short's day
+    thursday = datetime(2026, 12, 10, 8, 30, tzinfo=timezone.utc)        # 14:00 IST
+    assert "bar_race" in sw.due_jobs(race_day, [], True)
+    assert "bar_race" not in sw.due_jobs(other_day, [], True)
     assert "india_race" in sw.due_jobs(thursday, [], True) and "bar_race" not in sw.due_jobs(thursday, [], True)
-    assert "india_race" not in sw.due_jobs(thursday, ["race-india-20261126-130500"], True)
-    assert "india_short" not in sw.due_jobs(thursday, [], True)          # 14:00: the Short's time is 15:00
-    late = datetime(2026, 11, 26, 16, 0, tzinfo=timezone.utc)
-    assert "india_short" in sw.due_jobs(late, ["race-india-20261126-130500"], True)   # a race is not the Short
+    assert "india_race" not in sw.due_jobs(thursday, ["race-india-20261210-083500"], True)
+    assert "india_short" not in sw.due_jobs(thursday, [], True)          # Thursday's only India video is the race
 
 
 def test_the_india_race_counts_as_an_india_post_for_spacing():

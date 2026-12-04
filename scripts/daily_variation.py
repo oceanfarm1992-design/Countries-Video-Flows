@@ -16,7 +16,7 @@ random, so a re-run of the same day picks the same slot/series and never
 double-posts or drifts.
 """
 import hashlib
-from datetime import date
+from datetime import date, timedelta
 
 # Pipeline epoch — same reference date the generators already use for rotation.
 EPOCH = date(2026, 7, 23)
@@ -35,11 +35,59 @@ SERIES_CYCLE = ["country", "hook", "trending", "geography", "worlddata", "worst"
 SHORT_CYCLE = ["comparison", "rankings", "rotating"]
 SHORT_CYCLE_START = 99  # 2026-10-30
 
+# One world-channel video a day, whatever kind (owner, 2026-12-02; before that a long
+# video, bar race or report card came on top of the day's Short). From DAY_PLAN_START:
+#   - every third day (counting from LONG_ANCHOR) is the long video's day, with no Short;
+#   - Saturday is the Report Card's (Sunday when Saturday is a long-video day);
+#   - every other day posts one Short, taking turns through WORLD_SHORT_CYCLE.
+# Days are UTC dates (04:00-04:00 Dubai), like every gate and release tag.
+DAY_PLAN_START = 132   # 2026-12-02
+LONG_ANCHOR = 131      # 2026-12-01, a long-video day
+WORLD_SHORT_CYCLE = ["comparison", "rankings", "rotating", "race"]
+SATURDAY, SUNDAY = 5, 6
+
+
+def _weekday(day_number):
+    return (EPOCH + timedelta(days=day_number)).weekday()
+
+
+def _is_long_day(day_number):
+    return (day_number - LONG_ANCHOR) % 3 == 0
+
+
+def _is_report_day(day_number):
+    weekday = _weekday(day_number)
+    if weekday == SATURDAY:
+        return not _is_long_day(day_number)
+    return weekday == SUNDAY and _is_long_day(day_number - 1)
+
+
+def _shorts_before(day_number):
+    """Short days from DAY_PLAN_START up to (not including) day_number."""
+    return sum(1 for d in range(DAY_PLAN_START, day_number)
+               if not _is_long_day(d) and not _is_report_day(d))
+
+
+def world_post_for(day_number):
+    """The one world video of this day: "longform", "report_card" or a WORLD_SHORT_CYCLE
+    name. None before DAY_PLAN_START."""
+    if day_number < DAY_PLAN_START:
+        return None
+    if _is_long_day(day_number):
+        return "longform"
+    if _is_report_day(day_number):
+        return "report_card"
+    return WORLD_SHORT_CYCLE[_shorts_before(day_number) % len(WORLD_SHORT_CYCLE)]
+
 
 def short_series_for(day_number):
-    """Which Short workflow posts on this day (every one of them, before the switch)."""
+    """Which world workflow posts on this day: one of the Shorts, or (from DAY_PLAN_START)
+    "longform", "report_card" or "race". None before the 2026-10-30 switch, when every
+    Short workflow posted daily."""
     if day_number < SHORT_CYCLE_START:
         return None
+    if day_number >= DAY_PLAN_START:
+        return world_post_for(day_number)
     return SHORT_CYCLE[(day_number - SHORT_CYCLE_START) % len(SHORT_CYCLE)]
 
 
@@ -56,7 +104,12 @@ def series_day(day_number):
     by day_number % k don't get stuck on the subset that lands on their turns."""
     if day_number < SHORT_CYCLE_START:
         return day_number
-    return SHORT_CYCLE_START + (day_number - SHORT_CYCLE_START) // len(SHORT_CYCLE)
+    if day_number < DAY_PLAN_START:
+        return SHORT_CYCLE_START + (day_number - SHORT_CYCLE_START) // len(SHORT_CYCLE)
+    # From the one-video-a-day plan each Short series airs once per WORLD_SHORT_CYCLE turn;
+    # the base continues each series' old count (comparison aired on DAY_PLAN_START itself).
+    base = SHORT_CYCLE_START + (DAY_PLAN_START - SHORT_CYCLE_START) // len(SHORT_CYCLE)
+    return base + _shorts_before(day_number) // len(WORLD_SHORT_CYCLE)
 
 
 # Country rotation for the single-country series. Each posts once every
@@ -119,13 +172,15 @@ def profiles_for(day_number):
 
 
 if __name__ == "__main__":
-    # Quick visibility: print the next 9 days' rotation for sanity-checking.
+    # Quick visibility: the next 9 days of the world channel's one-video-a-day plan.
     base = day_number_for()
     for d in range(base, base + 9):
         turn = short_series_for(d)
+        when = EPOCH + timedelta(days=d)
         if turn not in (None, "rotating"):
-            print(f"day {d}: {turn} Short (no rotating post)")
+            print(f"{when} {when:%a}: {turn}")
             continue
+        print(f"{when} {when:%a}: rotating")
         for p in profiles_for(d):
             print(f"day {d} slot {p['slot']}: series={p['series']:9} hour={p['hour']:02d}:00 UTC "
                   f"words={p['min_words']}-{p['max_words']}")

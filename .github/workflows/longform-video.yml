@@ -4,12 +4,10 @@ name: longform-video
 # A (top-20 ranking explained) -> B (bar-chart race) -> D (weekly recap). Only A is
 # built so far; until B and D exist, their turns fall back to A.
 #
-# Due whenever 64+ hours have passed since the last long-form post (40h, for every 2
-# days, until 2026-10-30), from the day's target hour (11:00-13:59 Dubai) until
-# 23:00 Dubai. Not fixed even days: GitHub drops
-# most scheduled ticks, and on 2026-10-03 the only tick inside a narrow evening window
-# was blocked by the spacing rule, so nothing posted and the slot wasn't retried. Now a
-# missed day carries over, and two ticks per hour double the chances of a surviving run.
+# Since 2026-12-02 the world channel posts ONE video a day: every third day is the long
+# video's day (daily_variation.world_post_for) and no Short posts then. Due from the
+# day's target hour (11:00-13:59 Dubai) until 23:00 Dubai, once that day. (Until then it
+# was due 64+ hours after the last long post, on top of that day's Short.)
 # A build takes ~40 min (cloned voice for ~10 min of audio).
 on:
   schedule:
@@ -18,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       force_run:
-        description: "Skip the gate (64h rule, hour window, spacing)"
+        description: "Skip the gate (long-video day, hour window, spacing)"
         type: boolean
         default: false
       dry_run:
@@ -72,11 +70,11 @@ jobs:
           import csv, hashlib, json, os, subprocess, sys
           sys.path.insert(0, "scripts")
           from datetime import date, datetime, timezone
+          from daily_variation import short_series_for
 
           EPOCH = date(2026, 7, 23)
           LANE = [7, 8, 9]             # target start, 11:00-13:59 Dubai
           LAST_START_HOUR = 19         # a ~40-min build started later lands in the 23:50 Dubai quiet hours
-          MIN_HOURS_BETWEEN = 64
           FORMATS = ["A", "B", "D"]
           BUILT = {"A"}
 
@@ -100,17 +98,20 @@ jobs:
               stamps = [datetime.fromisoformat(r["publishedAt"].replace("Z", "+00:00"))
                         for r in json.loads(out) if r["tagName"].startswith("longform-") and r.get("publishedAt")]
               since = (now - max(stamps)).total_seconds() / 3600 if stamps else None
+              posted_today = any(t.date() == now.date() for t in stamps)
               read_ok = True
           except Exception as exc:
               print(f"[gate] could not read releases ({type(exc).__name__})")
-              since, read_ok = None, False
+              since, posted_today, read_ok = None, False, False
 
           if force:
               skip, reason = False, "force_run=true"
           elif not read_ok:
               skip, reason = True, "could not read releases -- failing closed"
-          elif since is not None and since < MIN_HOURS_BETWEEN:
-              skip, reason = True, f"last long-form post was {since:.0f}h ago (< {MIN_HOURS_BETWEEN}h)"
+          elif short_series_for(day_number) != "longform":
+              skip, reason = True, f"not a long-video day ({short_series_for(day_number)} posts today)"
+          elif posted_today:
+              skip, reason = True, "today's long video is already posted"
           elif now.hour < hour:
               skip, reason = True, f"too early (now {now:%H:%M}, due {hour:02d}:00)"
           elif now.hour >= LAST_START_HOUR:

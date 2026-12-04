@@ -1,6 +1,6 @@
 name: india-bar-race
 
-# Once a week (Thursdays from 13:00 UTC, 18:30 IST) a bar-chart race Short on the Untold India
+# Once a week (Thursdays, 14:00-16:00 IST; the day's only India video) a bar-chart race Short on the Untold India
 # channel (scripts/bar_race_india.py): India's bar in saffron, racing the world's top 10 or nine
 # big economies year by year since 2000. No AI in it. India YouTube + India Facebook Page Reel.
 # Tagged race-india-... (post_gate counts it as an India post, the India Short gate does not
@@ -37,8 +37,8 @@ concurrency:
   group: india-bar-race
   cancel-in-progress: false
 
-env:
-  TARGET_HOUR_UTC: "13"
+# Posting times: scripts/india_series.py (14:00-16:00 IST weekdays, 09:00-11:00 IST weekends;
+# one India video a day: Thu race, Sat report card, Sun long video, Short on the other days).
 
 jobs:
   build_and_post:
@@ -76,6 +76,7 @@ jobs:
           from datetime import datetime, timezone
           sys.path.insert(0, "scripts")
           from post_gate import spacing_block
+          from india_series import window_block
           now = datetime.now(timezone.utc)
           force = os.environ.get("FORCE_RUN", "").lower() == "true" and os.environ.get("IS_SCHEDULE") != "true"
           skip, reason = False, "ok"
@@ -88,12 +89,10 @@ jobs:
                   posted = any(r["tagName"].startswith(f"race-india-{now:%Y%m%d}-") for r in json.loads(out))
               except Exception as exc:
                   skip, reason, posted = True, f"could not read releases ({type(exc).__name__})", True
-              if not skip and now.weekday() != 3:
-                  skip, reason = True, "the India bar-chart race posts on Thursdays"
-              elif not skip and posted:
+              if not skip and posted:
                   skip, reason = True, "this week's India race is already posted"
-              elif not skip and now.hour < int(os.environ["TARGET_HOUR_UTC"]):
-                  skip, reason = True, f"too early (now {now:%H:%M} UTC)"
+              elif not skip and window_block("race", now):
+                  skip, reason = True, window_block("race", now)
               elif not skip:
                   wait = spacing_block(now, channel="india")
                   if wait:

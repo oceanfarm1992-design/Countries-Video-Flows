@@ -26,3 +26,11 @@ def test_leaves_it_alone_while_its_schedule_ticks():
 
 def test_never_restarts_itself():
     assert decide("comparison", "comparison", posted=False, minutes=None, status=None)[0] is False
+
+
+def test_every_post_in_the_daily_plan_has_a_workflow_to_start():
+    import catch_up
+    import daily_variation as dv
+    plan = {dv.world_post_for(d) for d in range(dv.DAY_PLAN_START, dv.DAY_PLAN_START + 60)}
+    assert plan <= set(catch_up.WORKFLOWS)
+    assert catch_up.TAG_PREFIX.get("report_card") == "report"

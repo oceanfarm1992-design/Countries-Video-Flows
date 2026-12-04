@@ -26,7 +26,10 @@ from daily_variation import short_series_for
 
 EPOCH = date(2026, 7, 23)
 WORKFLOWS = {"comparison": "daily-comparison-short.yml", "rankings": "daily-rankings-short.yml",
-             "rotating": "daily-rotating-short.yml"}
+             "rotating": "daily-rotating-short.yml", "longform": "longform-video.yml",
+             "race": "weekly-bar-race.yml", "report_card": "weekly-report-card.yml"}
+# Release tag prefix of each day's post (report cards are tagged report-YYYYMMDD-...).
+TAG_PREFIX = {"report_card": "report"}
 # Scheduled ticks are every 30 min; this long without a run means GitHub is dropping them.
 STALE_MINUTES = 75
 
@@ -38,7 +41,8 @@ def _gh(*args):
 def posted_today(series, now):
     tag = f"-{now:%Y%m%d}-"
     rows = json.loads(_gh("release", "list", "--limit", "100", "--json", "tagName"))
-    return any(r["tagName"].startswith(f"{series}-") and tag in r["tagName"] for r in rows)
+    prefix = TAG_PREFIX.get(series, series)
+    return any(r["tagName"].startswith(f"{prefix}-") and tag in r["tagName"] for r in rows)
 
 
 def minutes_since_last_run(workflow, now):

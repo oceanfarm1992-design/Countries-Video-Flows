@@ -117,7 +117,7 @@ def test_inputs_have_defaults_and_booleans():
 def test_real_workflows_parse_with_their_schedules():
     root = os.path.join(os.path.dirname(__file__), "..", ".github", "workflows")
     wf = gha.load_workflow(os.path.join(root, "weekly-report-card.yml"))
-    assert gha.schedule_crons(wf) == ["41 * * * 6", "11 * * * 6"]
+    assert gha.schedule_crons(wf) == ["41 * * * 6,0", "11 * * * 6,0"]
     for name in os.listdir(root):
         for expr in gha.schedule_crons(gha.load_workflow(os.path.join(root, name))):
             cron.Cron(expr)

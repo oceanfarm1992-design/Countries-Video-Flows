@@ -47,16 +47,22 @@ re-enable Actions.
 
 | Workflow | Series | Posts |
 |---|---|---|
-| `daily-comparison-short.yml` | Country vs country, real World Bank stats | 1 every 3 days |
-| `daily-rankings-short.yml` | Top-8 countdown of one metric (live World Bank data + curated indices in `config/rankings_static.json`) | 1 every 3 days |
-| `daily-rotating-short.yml` | Rotates 6 series: `country`, `hook`, `trending`, `geography`, `worlddata`, `worst` (cycled by `scripts/daily_variation.py`, each series once every 6 rotating turns) | 1 every 3 days |
+| `daily-comparison-short.yml` | Country vs country, real World Bank stats | its turn in the Short rotation |
+| `daily-rankings-short.yml` | Top-8 countdown of one metric (live World Bank data + curated indices in `config/rankings_static.json`) | its turn in the Short rotation |
+| `daily-rotating-short.yml` | Rotates 6 series: `country`, `hook`, `trending`, `geography`, `worlddata`, `worst` (cycled by `scripts/daily_variation.py`, each series once every 6 rotating turns) | its turn in the Short rotation |
 | `ci.yml` | Installs pinned deps and runs `tests/`; gates Dependabot auto-merge | - |
 | `longform-video.yml` | 8+ min 16:9 video every 3 days on YouTube + Facebook, rotating A (top-20 ranking explained), B (bar-chart race), D (weekly recap). Only A is built so far; B/D days fall back to A | 1 every 3 days |
+| `weekly-bar-race.yml` | Top-10 bar-chart race Short from the saved World Bank history | its turn in the Short rotation |
+| `weekly-report-card.yml` | Country Report Card, one country graded A to F | Saturdays (Sunday if Saturday is a long-video day) |
 
-One Short a day: the three Short workflows take turns, comparison, rankings, then rotating
-(`SHORT_CYCLE` in `scripts/daily_variation.py`), and each series' own rotation advances
-one step per post. Reduced 2026-10-30 from 3 Shorts/day plus a long video every 2 days;
-before 2026-10-03 it was 5 Shorts/day.
+**One world video a day** (since 2026-12-02, `world_post_for` in `scripts/daily_variation.py`):
+every third day is the long video's day and no Short posts; Saturday is the Report Card
+(Sunday when Saturday is a long-video day); every other day posts one Short, taking turns
+through comparison, rankings, rotating and the bar race. Each series' own rotation advances
+one step per post. `post_gate.py` also refuses a second world video on the same (UTC) day.
+Before: one Short a day plus the long video, races and report card on top (from
+2026-10-30); 3 Shorts/day plus a long video every 2 days before that; 5 Shorts/day before
+2026-10-03. Preview the plan with `python scripts/daily_variation.py`.
 
 ## Schedule
 

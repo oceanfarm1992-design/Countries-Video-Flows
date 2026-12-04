@@ -18,3 +18,31 @@ def test_series_take_turns_and_each_keeps_its_own_rotation():
 
 def test_day_number_counts_from_the_epoch():
     assert s.day_number(s.EPOCH) == 0 and s.day_number(date(2026, 11, 20)) == 5
+
+
+def test_one_india_video_a_day_inside_the_ist_windows():
+    from datetime import datetime, timedelta, timezone
+    assert s.EPOCH + timedelta(days=s.PLAN_START) == date(2026, 12, 4)
+    week = {(s.EPOCH + timedelta(days=d)).strftime("%a"): s.india_post_for(d)
+            for d in range(s.PLAN_START, s.PLAN_START + 7)}
+    assert week == {"Fri": "short", "Sat": "report", "Sun": "long", "Mon": "short",
+                    "Tue": "short", "Wed": "short", "Thu": "race"}
+    for d in range(s.PLAN_START, s.PLAN_START + 28):
+        kind = s.india_post_for(d)
+        first, last = s.start_window(d, kind)
+        lead = timedelta(minutes=s.BUILD_MINUTES[kind])
+        post_from, post_to = (first + lead).astimezone(s.IST), (last + lead).astimezone(s.IST)
+        weekend = post_from.weekday() >= 5
+        assert (post_from.hour, post_to.hour) == ((9, 11) if weekend else (14, 16))
+        assert s.window_block(kind, first) is None and s.window_block(kind, last) is None
+        assert s.window_block(kind, first - timedelta(minutes=1)) and s.window_block(kind, last + timedelta(minutes=1))
+    friday = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)
+    assert "not the India long" in s.window_block("long", friday)
+
+
+def test_short_rotations_continue_without_gaps_across_the_switch():
+    shorts = [d for d in range(0, s.PLAN_START + 120)
+              if d < s.PLAN_START or s.india_post_for(d) == "short"]
+    for series in s.INDIA_CYCLE:
+        steps = [s.rotation_for(d) for d in shorts if s.series_for(d) == series]
+        assert steps == list(range(len(steps)))

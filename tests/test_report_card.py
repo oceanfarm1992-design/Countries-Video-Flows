@@ -109,12 +109,18 @@ def test_a_shared_unit_is_said_once():
 def test_report_cards_post_on_saturdays_and_count_for_the_right_channel():
     import post_gate
     import sweep_due as sw
-    saturday = datetime(2026, 11, 28, 14, 30, tzinfo=timezone.utc)
-    due = sw.due_jobs(saturday, [], True)
-    assert "report_card" in due and "india_report" in due
-    assert "report_card" not in sw.due_jobs(saturday, ["report-20261128-140500"], True)
-    assert "india_report" in sw.due_jobs(saturday, ["report-20261128-140500"], True)   # the world card is not India's
-    assert "report_card" not in sw.due_jobs(datetime(2026, 11, 27, 15, 0, tzinfo=timezone.utc), [], True)
+    saturday = datetime(2026, 12, 5, 14, 30, tzinfo=timezone.utc)
+    india_morning = datetime(2026, 12, 5, 3, 30, tzinfo=timezone.utc)      # 09:00 IST
+    assert "report_card" in sw.due_jobs(saturday, [], True)
+    assert "india_report" in sw.due_jobs(india_morning, [], True) and "india_short" not in sw.due_jobs(india_morning, [], True)
+    assert "report_card" not in sw.due_jobs(saturday, ["report-20261205-140500"], True)
+    assert "india_report" in sw.due_jobs(india_morning, ["report-20261205-140500"], True)   # the world card is not India's
+    assert "report_card" not in sw.due_jobs(datetime(2026, 12, 4, 15, 0, tzinfo=timezone.utc), [], True)
+    # a Saturday that is the long video's day moves the world card to Sunday (India's stays)
+    long_saturday = datetime(2026, 12, 19, 14, 30, tzinfo=timezone.utc)
+    assert "report_card" not in sw.due_jobs(long_saturday, [], True)
+    assert "india_report" in sw.due_jobs(long_saturday.replace(hour=3, minute=30), [], True)
+    assert "report_card" in sw.due_jobs(datetime(2026, 12, 20, 14, 30, tzinfo=timezone.utc), [], True)
     stamp = "2026-11-28T13:05:00Z"
     releases = [{"tagName": "report-india-20261128-130500", "publishedAt": stamp},
                 {"tagName": "report-20261128-140500", "publishedAt": stamp}]

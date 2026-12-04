@@ -573,15 +573,37 @@ def test_one_short_per_day_after_the_switch():
     start = dv.SHORT_CYCLE_START
     for day in range(start - 3, start):
         assert all(dv.is_short_turn(s, day) for s in dv.SHORT_CYCLE)
-    for day in range(start, start + 300):
+    for day in range(start, dv.DAY_PLAN_START):
         assert sum(dv.is_short_turn(s, day) for s in dv.SHORT_CYCLE) == 1
+    for day in range(dv.DAY_PLAN_START, dv.DAY_PLAN_START + 300):
+        assert sum(dv.is_short_turn(s, day) for s in dv.SHORT_CYCLE) <= 1
+
+
+def test_one_world_video_a_day_long_video_days_have_no_short():
+    import daily_variation as dv
+    from datetime import date
+    start = dv.DAY_PLAN_START
+    assert dv.EPOCH + __import__("datetime").timedelta(days=start) == date(2026, 12, 2)
+    plan = {d: dv.world_post_for(d) for d in range(start, start + 364)}
+    assert dv.world_post_for(start - 1) is None
+    assert plan[start] == "comparison"                      # 2026-12-02 aired the comparison Short
+    longs = [d for d, p in plan.items() if p == "longform"]
+    assert all(b - a == 3 for a, b in zip(longs, longs[1:]))   # every third day, nothing else then
+    for d in longs:
+        assert not any(dv.is_short_turn(s, d) for s in dv.SHORT_CYCLE)
+    cards = [d for d, p in plan.items() if p == "report_card"]
+    assert len(cards) == 52 and all(b - a in (6, 7, 8) for a, b in zip(cards, cards[1:]))
+    shorts = [p for p in plan.values() if p in dv.WORLD_SHORT_CYCLE]
+    assert shorts[:len(dv.WORLD_SHORT_CYCLE)] == dv.WORLD_SHORT_CYCLE   # each takes its turn
+    counts = {s: shorts.count(s) for s in dv.WORLD_SHORT_CYCLE}
+    assert max(counts.values()) - min(counts.values()) <= 1
 
 
 def test_short_rotations_advance_one_step_per_post_across_the_switch():
     import daily_variation as dv
     start = dv.SHORT_CYCLE_START
     for series in dv.SHORT_CYCLE:
-        turns = [d for d in range(start - 6, start + 300) if dv.is_short_turn(series, d)]
+        turns = [d for d in range(start - 6, dv.DAY_PLAN_START + 300) if dv.is_short_turn(series, d)]
         steps = [dv.series_day(d) for d in turns]
         # consecutive posts take consecutive rotation steps: nothing skipped or repeated
         assert steps == list(range(steps[0], steps[0] + len(steps)))

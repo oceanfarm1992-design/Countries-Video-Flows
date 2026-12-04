@@ -20,16 +20,21 @@ import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
+import india_series
+from daily_variation import day_number_for, world_post_for
+
 STALE_MINUTES = 40          # the workflows' own crons tick every 30 min when GitHub keeps them
 BUSY = ("in_progress", "queued", "pending", "waiting", "requested")
 
-# name: (workflow file, weekday or None, (hour, minute) due from, last (hour, minute) to start,
-#        posted-tag test, dispatch inputs, India channel?)
+# name: (workflow file, weekday(s) or None -- or, for world posts, its name in the one-video-a-day
+#        plan (daily_variation.world_post_for), or "india:<kind>" for the India plan (its start
+#        window then comes from india_series.start_window, the two times are None), (hour, minute) due from, last (hour, minute) to
+#        start, posted-tag test, dispatch inputs, India channel?)
 JOBS = {
-    "india_short": ("india-untold-short.yml", None, (15, 0), (19, 30),
+    "india_short": ("india-untold-short.yml", "india:short", None, None,
                     lambda tag, d: tag.startswith("india-") and not tag.startswith("india-long-") and f"-{d}-" in tag,
                     {"dry_run": "false", "force_run": "false"}, True),
-    "india_long": ("india-longform.yml", 6, (15, 0), (19, 30),
+    "india_long": ("india-longform.yml", "india:long", None, None,
                    lambda tag, d: tag.startswith(f"india-long-{d}-"),
                    {"dry_run": "false", "force_run": "false"}, True),
     "chart_india": ("daily-chart-post.yml", None, (7, 30), (18, 0),
@@ -38,16 +43,16 @@ JOBS = {
     "chart_world": ("daily-chart-post.yml", None, (12, 0), (21, 0),
                     lambda tag, d: tag.startswith(f"chart-world-{d}-"),
                     {"dry_run": "false", "channel": "auto"}, False),
-    "bar_race": ("weekly-bar-race.yml", (0, 2, 4), (14, 0), (19, 30),
+    "bar_race": ("weekly-bar-race.yml", "race", (14, 0), (19, 30),
                  lambda tag, d: tag.startswith(f"race-{d}-"),
                  {"dry_run": "false", "force_run": "false"}, False),
-    "india_race": ("india-bar-race.yml", 3, (13, 0), (19, 30),
+    "india_race": ("india-bar-race.yml", "india:race", None, None,
                    lambda tag, d: tag.startswith(f"race-india-{d}-"),
                    {"dry_run": "false", "force_run": "false"}, True),
-    "report_card": ("weekly-report-card.yml", 5, (14, 0), (19, 30),
+    "report_card": ("weekly-report-card.yml", "report_card", (14, 0), (19, 30),
                     lambda tag, d: tag.startswith(f"report-{d}-"),
                     {"dry_run": "false", "force_run": "false"}, False),
-    "india_report": ("india-report-card.yml", 5, (12, 30), (19, 30),
+    "india_report": ("india-report-card.yml", "india:report", None, None,
                      lambda tag, d: tag.startswith(f"report-india-{d}-"),
                      {"dry_run": "false", "force_run": "false"}, True),
 }
@@ -64,11 +69,15 @@ def due_jobs(now, tags, india_enabled):
     for name, (_, weekday, start, last, posted, _, india) in JOBS.items():
         if india and not india_enabled:
             continue
-        days = weekday if isinstance(weekday, tuple) else (weekday,)
-        if weekday is not None and now.weekday() not in days:
+        if isinstance(weekday, str) and weekday.startswith("india:"):
+            if india_series.window_block(weekday.split(":", 1)[1], now):
+                continue                 # not its day, or outside its IST window
+            start, last = (0, 0), (23, 59)
+        elif isinstance(weekday, str):
+            if world_post_for(day_number_for(now.date())) != weekday:
+                continue
+        elif weekday is not None and now.weekday() not in (weekday if isinstance(weekday, tuple) else (weekday,)):
             continue
-        if name == "india_short" and now.weekday() == 6:
-            start = (17, 0)            # Sunday: the long video goes first
         if not start <= (now.hour, now.minute) <= last:
             continue
         if any(posted(t, day) for t in tags):
