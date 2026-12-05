@@ -20,7 +20,9 @@ PLAN_START = 19                                   # 2026-12-04
 WEEKDAY_WINDOW = (time(14, 0), time(16, 0))       # IST
 WEEKEND_WINDOW = (time(9, 0), time(11, 0))        # IST
 SPECIAL_DAYS = {3: "race", 5: "report", 6: "long"}   # Thursday, Saturday, Sunday
-# Minutes from starting a build to its post going out, so the post lands in the window.
+# Longest minutes from starting a build to its post going out: the last start is this long
+# before the window closes. Builds never start before the window opens (some take only
+# ~8 minutes, so an early start posted before the window on 2026-12-04/05).
 BUILD_MINUTES = {"short": 30, "race": 20, "report": 25, "long": 45}
 
 
@@ -54,15 +56,15 @@ def rotation_for(day):
 
 
 def start_window(day, kind):
-    """(earliest, latest) UTC times to START this kind's build on this day, so its post
-    goes out inside the day's IST window."""
+    """(earliest, latest) UTC times to START this kind's build on this day: from the IST
+    window's opening until its build time before the window closes."""
     when = EPOCH + timedelta(days=day)
     first, last = WEEKEND_WINDOW if when.weekday() >= 5 else WEEKDAY_WINDOW
     lead = timedelta(minutes=BUILD_MINUTES[kind])
 
     def utc(t):
         return datetime.combine(when, t, IST).astimezone(timezone.utc)
-    return utc(first) - lead, utc(last) - lead
+    return utc(first), utc(last) - lead
 
 
 def window_block(kind, now):
@@ -73,7 +75,7 @@ def window_block(kind, now):
         return f"not the India {kind}'s day ({planned} posts today)"
     first, last = start_window(day, kind)
     if now < first:
-        return f"too early (builds start {first:%H:%M} UTC, posts from {first.astimezone(IST) + timedelta(minutes=BUILD_MINUTES[kind]):%H:%M} IST)"
+        return f"too early (window opens {first.astimezone(IST):%H:%M} IST, {first:%H:%M} UTC)"
     if now > last:
         return f"today's window has closed (last start {last:%H:%M} UTC)"
     return None

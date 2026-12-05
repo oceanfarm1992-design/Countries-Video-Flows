@@ -31,9 +31,11 @@ def test_one_india_video_a_day_inside_the_ist_windows():
         kind = s.india_post_for(d)
         first, last = s.start_window(d, kind)
         lead = timedelta(minutes=s.BUILD_MINUTES[kind])
-        post_from, post_to = (first + lead).astimezone(s.IST), (last + lead).astimezone(s.IST)
-        weekend = post_from.weekday() >= 5
-        assert (post_from.hour, post_to.hour) == ((9, 11) if weekend else (14, 16))
+        opens, post_to = first.astimezone(s.IST), (last + lead).astimezone(s.IST)
+        weekend = opens.weekday() >= 5
+        # never starts before the window opens (a fast build would post early), done by its close
+        assert (opens.hour, opens.minute) == ((9, 0) if weekend else (14, 0))
+        assert (post_to.hour, post_to.minute) == ((11, 0) if weekend else (16, 0))
         assert s.window_block(kind, first) is None and s.window_block(kind, last) is None
         assert s.window_block(kind, first - timedelta(minutes=1)) and s.window_block(kind, last + timedelta(minutes=1))
     friday = datetime(2026, 12, 4, 9, 0, tzinfo=timezone.utc)

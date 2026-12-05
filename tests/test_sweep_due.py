@@ -31,7 +31,7 @@ def test_posted_items_and_the_india_switch_are_respected():
 
 
 def test_sunday_is_the_india_long_videos_day_with_no_short():
-    sunday = datetime(2026, 12, 6, 3, 0, tzinfo=timezone.utc)            # 08:30 IST
+    sunday = datetime(2026, 12, 6, 3, 45, tzinfo=timezone.utc)           # 09:15 IST
     due = sw.due_jobs(sunday, [], india_enabled=True)
     assert "india_long" in due and "india_short" not in due
     assert "india_long" not in sw.due_jobs(sunday, ["india-long-20261206-033000"], india_enabled=True)
